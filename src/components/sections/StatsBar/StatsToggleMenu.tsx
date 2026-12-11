@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Settings2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import type { DisplayOptions, StatsBarProps } from "./types";
-import { useLocale } from "@/config/hooks";
+import { useAppConfig, useLocale } from "@/config/hooks";
 
 export const StatsToggleMenu = memo(
   ({
@@ -19,6 +19,24 @@ export const StatsToggleMenu = memo(
     setDisplayOptions,
   }: Pick<StatsBarProps, "displayOptions" | "setDisplayOptions">) => {
     const { t } = useLocale();
+    const { enableFinanceTools } = useAppConfig();
+
+    const keys = (Object.keys(displayOptions) as Array<keyof DisplayOptions>).filter(
+      (key) =>
+        enableFinanceTools ||
+        (key !== "assetValue" && key !== "monthlyExpense")
+    );
+
+    const labelMap: Record<keyof DisplayOptions, string> = {
+      currentTime: t("statsBar.currentTime"),
+      currentOnline: t("statsBar.currentOnline"),
+      regionOverview: t("statsBar.region"),
+      trafficOverview: t("statsBar.traffic"),
+      networkSpeed: t("statsBar.networkSpeed"),
+      assetValue: t("statsBar.assetValue"),
+      monthlyExpense: t("statsBar.monthlyExpense"),
+    };
+
     return (
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
@@ -34,31 +52,20 @@ export const StatsToggleMenu = memo(
             {t("statsBar.displayOptionsTitle")}
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
-          {(Object.keys(displayOptions) as Array<keyof DisplayOptions>).map(
-            (key) => (
-              <DropdownMenuItem
-                key={key}
-                className="flex items-center justify-between cursor-pointer">
-                <span>
-                  {
-                    {
-                      currentTime: t("statsBar.currentTime"),
-                      currentOnline: t("statsBar.currentOnline"),
-                      regionOverview: t("statsBar.region"),
-                      trafficOverview: t("statsBar.traffic"),
-                      networkSpeed: t("statsBar.networkSpeed"),
-                    }[key]
-                  }
-                </span>
-                <Switch
-                  checked={displayOptions[key]}
-                  onCheckedChange={(checked) =>
-                    setDisplayOptions({ [key]: checked })
-                  }
-                />
-              </DropdownMenuItem>
-            )
-          )}
+          {keys.map((key) => (
+            <DropdownMenuItem
+              key={key}
+              className="flex items-center justify-between gap-4 cursor-pointer"
+              onSelect={(e) => e.preventDefault()}>
+              <span>{labelMap[key]}</span>
+              <Switch
+                checked={displayOptions[key]}
+                onCheckedChange={(checked) =>
+                  setDisplayOptions({ [key]: checked })
+                }
+              />
+            </DropdownMenuItem>
+          ))}
         </DropdownMenuContent>
       </DropdownMenu>
     );

@@ -1,4 +1,12 @@
-import { StrictMode, useEffect, useRef, useState, lazy, Suspense } from "react";
+import {
+  StrictMode,
+  useEffect,
+  useRef,
+  useState,
+  useCallback,
+  lazy,
+  Suspense,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter as Router,
@@ -15,8 +23,13 @@ import { ConfigProvider, useAppConfig } from "@/config";
 import { DynamicContent } from "@/components/DynamicContent";
 import { useThemeManager, useTheme } from "@/hooks/useTheme";
 import { ThemeProvider } from "@/contexts/ThemeContext";
-import { NodeDataProvider } from "@/contexts/NodeDataContext";
+import { NodeDataProvider, useNodeData } from "@/contexts/NodeDataContext";
 import { LiveDataProvider } from "@/contexts/LiveDataContext";
+import {
+  PingSummaryProvider,
+  usePingSummary,
+} from "@/contexts/PingSummaryContext";
+import { FinanceProvider, useFinance } from "@/contexts/FinanceContext";
 import Footer from "@/components/sections/Footer";
 import Loading from "./components/loading";
 import type { StatsBarProps } from "./components/sections/StatsBar";
@@ -25,8 +38,23 @@ import SettingsPanel from "./components/settings/SettingsPanel";
 import { useIsMobile } from "./hooks/useMobile";
 import type { SiteStatus } from "./config/default";
 import { Toaster } from "@/components/ui/sonner";
+import { FinanceWidget } from "@/components/neo/FinanceWidget";
+import { ServerTradeModal } from "@/components/neo/ServerTradeModal";
+import { AnnouncementModal } from "@/components/neo/AnnouncementModal";
+import { ScrollHelpers } from "@/components/neo/ScrollHelpers";
+import { AdvancedSearchModal } from "@/components/neo/AdvancedSearchModal";
+import {
+  countActiveAdvancedFilters,
+  DEFAULT_ADVANCED_FILTER,
+  type AdvancedFilterState,
+  type QuickFilterType,
+} from "@/types/searchFilter";
+import { getWsService } from "@/services/api";
+import { toast } from "sonner";
+
 const HomePage = lazy(() => import("@/pages/Home"));
 const InstancePage = lazy(() => import("@/pages/instance"));
+const PingOverviewPage = lazy(() => import("@/pages/PingOverview"));
 const NotFoundPage = lazy(() => import("@/pages/NotFound"));
 const PrivatePage = lazy(() => import("@/pages/Private"));
 
@@ -34,9 +62,37 @@ const homeScrollState = {
   position: 0,
 };
 
+const VALID_QUICK_FILTERS: QuickFilterType[] = [
+  "all",
+  "pinned",
+  "alerts",
+  "offline",
+  "highLoad",
+  "expiring",
+  "free",
+];
+
+function readInitialSearchFromUrl(): {
+  query: string;
+  quickFilter: QuickFilterType;
+} {
+  const params = new URLSearchParams(window.location.search);
+  const query = params.get("q") || "";
+  const qf = params.get("qf") as QuickFilterType | null;
+  const quickFilter =
+    qf && VALID_QUICK_FILTERS.includes(qf) ? qf : "all";
+  return { query, quickFilter };
+}
+
 const AppRoutes = ({
   searchTerm,
   setSearchTerm,
+  advancedFilter,
+  setAdvancedFilter,
+  isAdvancedSearchOpen,
+  setIsAdvancedSearchOpen,
+  isAnnouncementOpen,
+  setIsAnnouncementOpen,
   isSettingsOpen,
   setIsSettingsOpen,
   headerRef,
@@ -45,6 +101,12 @@ const AppRoutes = ({
 }: {
   searchTerm: string;
   setSearchTerm: (term: string) => void;
+  advancedFilter: AdvancedFilterState;
+  setAdvancedFilter: (filter: AdvancedFilterState) => void;
+  isAdvancedSearchOpen: boolean;
+  setIsAdvancedSearchOpen: (open: boolean) => void;
+  isAnnouncementOpen: boolean;
+  setIsAnnouncementOpen: (open: boolean) => void;
   isSettingsOpen: boolean;
   setIsSettingsOpen: (isOpen: boolean) => void;
   headerRef: React.RefObject<HTMLElement | null>;
@@ -52,18 +114,129 @@ const AppRoutes = ({
   footerHeight: number;
 }) => {
   const location = useLocation();
+  const { refreshNodes } = useNodeData();
+  const { refreshSummaries } = usePingSummary();
+  const { setIsFinanceOpen, closeTradeModal } = useFinance();
   const {
     loading,
     groups,
+    combinedNodes,
     filteredNodes,
     stats,
+    globalAlertUuids,
     selectedGroup,
     setSelectedGroup,
     handleSort,
-  } = useNodeListCommons(searchTerm);
-  const { statusCardsVisibility, setStatusCardsVisibility } = useTheme();
-  const { enableGroupedBar, selectedHeaderStyle, selectedFooterStyle } =
-    useAppConfig();
+    sortKey,
+    sortOrder,
+  } = useNodeListCommons(searchTerm, advancedFilter);
+  const { statusCardsVisibility, setStatusCardsVisibility, togglePrivacyMode } =
+    useTheme();
+  const {
+    enableGroupedBar,
+    selectedHeaderStyle,
+    selectedFooterStyle,
+    enablePrivacyModeToggle,
+    enablePingOverview,
+  } = useAppConfig();
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const alertCycleRef = useRef(0);
+
+  // 点击顶栏异常胶囊依次定位并闪烁高亮异常卡片
+  const handleJumpToAlert = useCallback(() => {
+    const targetList =
+      stats.alertUuids && stats.alertUuids.length > 0
+        ? stats.alertUuids
+        : globalAlertUuids;
+    if (!targetList.length) return;
+    const uuid = targetList[alertCycleRef.current % targetList.length];
+    alertCycleRef.current++;
+
+    const el = document.querySelector<HTMLElement>(
+      `[data-node-uuid="${uuid}"]`
+    );
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.remove("neo-flash-ring");
+      void el.offsetWidth;
+      el.classList.add("neo-flash-ring");
+    } else {
+      // 如果当前分组/筛选隐藏了该节点，自动切到“需关注”筛选
+      setAdvancedFilter({ ...advancedFilter, quickFilter: "alerts" });
+    }
+  }, [stats.alertUuids, globalAlertUuids, advancedFilter, setAdvancedFilter]);
+
+  // 同步搜索词和快捷筛选到 URL 查询参数（不破坏交易深链参数）
+  useEffect(() => {
+    if (location.pathname !== "/") return;
+    const url = new URL(window.location.href);
+    if (searchTerm.trim()) {
+      url.searchParams.set("q", searchTerm.trim());
+    } else {
+      url.searchParams.delete("q");
+    }
+    if (advancedFilter.quickFilter !== "all") {
+      url.searchParams.set("qf", advancedFilter.quickFilter);
+    } else {
+      url.searchParams.delete("qf");
+    }
+    window.history.replaceState({}, "", url.toString());
+  }, [searchTerm, advancedFilter.quickFilter, location.pathname]);
+
+  // 全局实用快捷键：P 隐私模式 / "/" 搜索 / R 手动刷新 / Esc 关闭弹窗
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (e.key === "Escape") {
+        setIsAdvancedSearchOpen(false);
+        setIsAnnouncementOpen(false);
+        setIsFinanceOpen(false);
+        closeTradeModal();
+        return;
+      }
+
+      if (isEditing || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if ((e.key === "p" || e.key === "P") && enablePrivacyModeToggle) {
+        e.preventDefault();
+        togglePrivacyMode();
+      } else if (e.key === "/" && location.pathname === "/") {
+        e.preventDefault();
+        if (searchInputRef.current) {
+          searchInputRef.current.focus();
+        } else {
+          setIsAdvancedSearchOpen(true);
+        }
+      } else if (e.key === "r" || e.key === "R") {
+        e.preventDefault();
+        refreshNodes();
+        getWsService().requestImmediateUpdate();
+        refreshSummaries();
+        toast.success("已触发数据刷新");
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    enablePrivacyModeToggle,
+    togglePrivacyMode,
+    location.pathname,
+    refreshNodes,
+    refreshSummaries,
+    setIsAdvancedSearchOpen,
+    setIsAnnouncementOpen,
+    setIsFinanceOpen,
+    closeTradeModal,
+  ]);
 
   const statsBarProps: StatsBarProps = {
     displayOptions: statusCardsVisibility,
@@ -75,6 +248,8 @@ const AppRoutes = ({
     selectedGroup,
     onSelectGroup: setSelectedGroup,
     onSort: handleSort,
+    sortKey,
+    sortDirection: sortOrder,
   };
 
   const homeViewportRef = useRef<HTMLDivElement | null>(null);
@@ -105,6 +280,8 @@ const AppRoutes = ({
     return () => cancelAnimationFrame(frame);
   }, [location.pathname]);
 
+  const activeAdvancedFilterCount = countActiveAdvancedFilters(advancedFilter);
+
   return (
     <>
       <Header
@@ -113,6 +290,12 @@ const AppRoutes = ({
         setSearchTerm={setSearchTerm}
         setIsSettingsOpen={setIsSettingsOpen}
         isSettingsOpen={isSettingsOpen}
+        activeAdvancedFilterCount={activeAdvancedFilterCount}
+        onOpenAdvancedSearch={() => setIsAdvancedSearchOpen(true)}
+        onOpenAnnouncement={() => setIsAnnouncementOpen(true)}
+        alertCount={globalAlertUuids.length}
+        onJumpToAlert={handleJumpToAlert}
+        searchInputRef={searchInputRef}
         {...statsBarProps}
       />
       <div className="flex-1 min-h-0">
@@ -141,12 +324,17 @@ const AppRoutes = ({
                       <HomePage
                         searchTerm={searchTerm}
                         setSearchTerm={setSearchTerm}
+                        advancedFilter={advancedFilter}
+                        setAdvancedFilter={setAdvancedFilter}
                         filteredNodes={filteredNodes}
                         selectedGroup={selectedGroup}
                         setSelectedGroup={setSelectedGroup}
                         stats={stats}
                         groups={groups}
                         handleSort={handleSort}
+                        sortKey={sortKey}
+                        sortOrder={sortOrder}
+                        globalAlertCount={globalAlertUuids.length}
                       />
                     </main>
                     {selectedFooterStyle === "followContent" && (
@@ -184,6 +372,34 @@ const AppRoutes = ({
                 </ScrollArea>
               }
             />
+            {enablePingOverview && (
+              <Route
+                path="/ping-overview"
+                element={
+                  <ScrollArea className="h-full">
+                    <div className="flex flex-col min-h-screen">
+                      <main
+                        className="w-(--main-width) max-w-screen-2xl h-full mx-auto flex-1"
+                        style={{
+                          paddingTop:
+                            selectedHeaderStyle === "levitation"
+                              ? headerHeight
+                              : 0,
+                          paddingBottom:
+                            selectedFooterStyle === "levitation"
+                              ? footerHeight
+                              : 0,
+                        }}>
+                        <PingOverviewPage />
+                      </main>
+                      {selectedFooterStyle === "followContent" && (
+                        <Footer isSettingsOpen={isSettingsOpen} ref={null} />
+                      )}
+                    </div>
+                  </ScrollArea>
+                }
+              />
+            )}
             <Route
               path="*"
               element={
@@ -200,6 +416,25 @@ const AppRoutes = ({
           </Routes>
         </Suspense>
       </div>
+
+      {/* 全局增强弹窗与助手 */}
+      <AdvancedSearchModal
+        open={isAdvancedSearchOpen}
+        onClose={() => setIsAdvancedSearchOpen(false)}
+        searchTerm={searchTerm}
+        setSearchTerm={setSearchTerm}
+        filter={advancedFilter}
+        setFilter={setAdvancedFilter}
+        matchedCount={filteredNodes.length}
+        totalCount={combinedNodes.length}
+      />
+      <FinanceWidget />
+      <ServerTradeModal />
+      <AnnouncementModal
+        externalOpen={isAnnouncementOpen}
+        onExternalClose={() => setIsAnnouncementOpen(false)}
+      />
+      <ScrollHelpers />
     </>
   );
 };
@@ -207,7 +442,14 @@ const AppRoutes = ({
 export const AppContent = () => {
   const { siteStatus, mainWidth, selectedFooterStyle } = useAppConfig();
   const { appearance, color } = useTheme();
-  const [searchTerm, setSearchTerm] = useState("");
+  const initialSearch = readInitialSearchFromUrl();
+  const [searchTerm, setSearchTerm] = useState(initialSearch.query);
+  const [advancedFilter, setAdvancedFilter] = useState<AdvancedFilterState>({
+    ...DEFAULT_ADVANCED_FILTER,
+    quickFilter: initialSearch.quickFilter,
+  });
+  const [isAdvancedSearchOpen, setIsAdvancedSearchOpen] = useState(false);
+  const [isAnnouncementOpen, setIsAnnouncementOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const isMobile = useIsMobile();
   const footerRef = useRef<HTMLElement | null>(null);
@@ -218,31 +460,21 @@ export const AppContent = () => {
   useEffect(() => {
     const header = headerRef.current;
     if (!header) return;
-
     const resizeObserver = new ResizeObserver(() => {
       setHeaderHeight(header.offsetHeight);
     });
-
     resizeObserver.observe(header);
-
-    return () => {
-      resizeObserver.disconnect();
-    };
+    return () => resizeObserver.disconnect();
   }, []);
 
   useEffect(() => {
     const footer = footerRef.current;
     if (!footer) return;
-
     const resizeObserver = new ResizeObserver(() => {
       setFooterHeight(footer.offsetHeight);
     });
-
     resizeObserver.observe(footer);
-
-    return () => {
-      resizeObserver.disconnect();
-    };
+    return () => resizeObserver.disconnect();
   }, []);
 
   useEffect(() => {
@@ -279,6 +511,7 @@ export const AppContent = () => {
                 <Header
                   isPrivate={true}
                   setIsSettingsOpen={setIsSettingsOpen}
+                  onOpenAnnouncement={() => setIsAnnouncementOpen(true)}
                 />
                 <Suspense fallback={<Loading />}>
                   <div className="flex flex-col min-h-screen">
@@ -290,11 +523,21 @@ export const AppContent = () => {
                     )}
                   </div>
                 </Suspense>
+                <AnnouncementModal
+                  externalOpen={isAnnouncementOpen}
+                  onExternalClose={() => setIsAnnouncementOpen(false)}
+                />
               </>
             ) : (
               <AppRoutes
                 searchTerm={searchTerm}
                 setSearchTerm={setSearchTerm}
+                advancedFilter={advancedFilter}
+                setAdvancedFilter={setAdvancedFilter}
+                isAdvancedSearchOpen={isAdvancedSearchOpen}
+                setIsAdvancedSearchOpen={setIsAdvancedSearchOpen}
+                isAnnouncementOpen={isAnnouncementOpen}
+                setIsAnnouncementOpen={setIsAnnouncementOpen}
                 isSettingsOpen={isSettingsOpen}
                 setIsSettingsOpen={setIsSettingsOpen}
                 headerRef={headerRef}
@@ -329,7 +572,11 @@ const AppProviders = ({
   }
   return (
     <NodeDataProvider>
-      <LiveDataProvider>{children}</LiveDataProvider>
+      <LiveDataProvider>
+        <PingSummaryProvider>
+          <FinanceProvider>{children}</FinanceProvider>
+        </PingSummaryProvider>
+      </LiveDataProvider>
     </NodeDataProvider>
   );
 };

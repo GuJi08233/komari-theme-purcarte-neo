@@ -10,6 +10,7 @@ export const StatChip = memo(
     isInHeader,
     isMobile,
     textLeft,
+    onClick,
   }: {
     label: string;
     lines: string[];
@@ -17,13 +18,20 @@ export const StatChip = memo(
     isInHeader?: boolean;
     isMobile: boolean;
     textLeft?: boolean;
+    onClick?: () => void;
   }) => {
+    const clickableClass = onClick
+      ? "cursor-pointer hover:bg-(--accent-a3) rounded-md transition-colors"
+      : "";
+
     if (isMobile || isInHeader) {
       return (
         <div
+          onClick={onClick}
           className={cn(
             "flex shrink-0 bg-transition px-1.5 py-0.5 text-center items-center",
-            isLabelVertical ? "" : "flex-col"
+            isLabelVertical ? "" : "flex-col",
+            clickableClass
           )}>
           <div
             className={cn(
@@ -36,7 +44,7 @@ export const StatChip = memo(
             {label}
           </div>
           <div
-            className={`text-xs font-semibold leading-tight ${
+            className={`text-xs font-semibold leading-tight tabular-nums ${
               textLeft ? "text-left" : ""
             }`}>
             {lines.map((line, index) => (
@@ -48,10 +56,17 @@ export const StatChip = memo(
     }
 
     return (
-      <div className="w-full py-1">
+      <div
+        onClick={onClick}
+        className={cn("w-full py-1 px-1", clickableClass)}>
         <div className="flex flex-col gap-2 items-center">
-          <label>{label}</label>
-          <div className={`font-medium -mt-2 ${textLeft ? "text-left" : ""}`}>
+          <label className={onClick ? "cursor-pointer" : undefined}>
+            {label}
+          </label>
+          <div
+            className={`font-medium -mt-2 tabular-nums ${
+              textLeft ? "text-left" : ""
+            }`}>
             {lines.map((line, index) => (
               <div key={index}>{line}</div>
             ))}

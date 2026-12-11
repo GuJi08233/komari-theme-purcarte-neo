@@ -38,7 +38,7 @@ export const useLoadCharts = (node: NodeData | null, hours: number) => {
     };
 
     fetchHistoricalData();
-  }, [node?.uuid, hours, getLoadHistory, isRealtime, isDataEmpty]);
+  }, [node?.uuid, hours, getLoadHistory, isRealtime]);
 
   // Fetch initial real-time data and handle WebSocket updates
   useEffect(() => {

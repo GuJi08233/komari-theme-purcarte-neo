@@ -9,6 +9,9 @@ import { StatsToggleMenu } from "./StatsToggleMenu";
 import { useLocale } from "@/config/hooks";
 import type { StatsBarProps, SortKey } from "./types";
 import { Card } from "@/components/ui/card";
+import { useFinance } from "@/contexts/FinanceContext";
+import { formatMoney } from "@/utils/financeUtils";
+
 export type { StatsBarProps };
 
 interface StatEntry {
@@ -17,6 +20,7 @@ interface StatEntry {
   lines: string[];
   isLabelVertical?: boolean;
   textLeft?: boolean;
+  onClick?: () => void;
 }
 
 export const StatsBar = (props: StatsBarProps) => {
@@ -66,7 +70,9 @@ export const StatsBar = (props: StatsBarProps) => {
     mergeGroupsWithStats,
     enableGroupedBar,
     enableSortControl,
+    enableFinanceTools,
   } = useAppConfig();
+  const { setIsFinanceOpen } = useFinance();
   const isMobile = useIsMobile();
   const { t } = useLocale();
 
@@ -129,10 +135,50 @@ export const StatsBar = (props: StatsBarProps) => {
         textLeft: true,
       });
     }
+    if (enableFinanceTools && displayOptions.assetValue) {
+      const cur = stats.financeCurrency || "CNY";
+      entries.push({
+        key: "assetValue",
+        label: getLabel(t("statsBar.assetValueShort"), t("statsBar.assetValue")),
+        lines: loading
+          ? ["..."]
+          : [
+              `总 ${formatMoney(stats.totalValue || 0, cur)}`,
+              `余 ${formatMoney(stats.remainingValue || 0, cur)}`,
+            ],
+        isLabelVertical: !isMobile && isShowStatsInHeader,
+        textLeft: true,
+        onClick: () => setIsFinanceOpen(true),
+      });
+    }
+    if (enableFinanceTools && displayOptions.monthlyExpense) {
+      const cur = stats.financeCurrency || "CNY";
+      entries.push({
+        key: "monthlyExpense",
+        label: getLabel(
+          t("statsBar.monthlyExpenseShort"),
+          t("statsBar.monthlyExpense")
+        ),
+        lines: [
+          loading ? "..." : `${formatMoney(stats.monthlyExpense || 0, cur)}/月`,
+        ],
+        onClick: () => setIsFinanceOpen(true),
+      });
+    }
     return entries;
-  }, [displayOptions, loading, stats, isMobile, isShowStatsInHeader, t]);
+  }, [
+    displayOptions,
+    loading,
+    stats,
+    isMobile,
+    isShowStatsInHeader,
+    enableFinanceTools,
+    setIsFinanceOpen,
+    t,
+  ]);
 
-  const hasVisibleStats = Object.values(displayOptions).some(Boolean);
+  const hasVisibleStats =
+    displayOptions.currentTime || resolvedStats.length > 0;
 
   if (isShowStatsInHeader && !isMobile) {
     return (
@@ -174,7 +220,7 @@ export const StatsBar = (props: StatsBarProps) => {
 
   const getGridTemplateColumns = () => {
     if (!isMobile) {
-      return "repeat(auto-fit, minmax(100px, 1fr))";
+      return "repeat(auto-fit, minmax(110px, 1fr))";
     }
     const visibleCount =
       resolvedStats.length +
@@ -187,11 +233,11 @@ export const StatsBar = (props: StatsBarProps) => {
   return (
     <Card
       className={cn(
-        "relative flex items-center text-primary my-4",
+        "relative flex items-center text-primary my-4 node-live-surface",
         isMobile ? "text-xs p-2" : "text-sm px-4 min-w-[300px] min-h-[5rem]"
       )}>
       <div
-        className="grid w-full gap-2 text-center items-center py-3"
+        className="grid w-full gap-2 text-center items-center py-3 pr-7"
         style={{
           gridTemplateColumns: getGridTemplateColumns(),
           gridAutoRows: "min-content",
@@ -228,7 +274,7 @@ export const StatsBar = (props: StatsBarProps) => {
         />
       </div>
       {enableSortControl && (
-        <div className="absolute right-2">
+        <div className="absolute right-2 bottom-2">
           <SortToggleMenu
             onSort={handleSort}
             sortKey={sortKey}

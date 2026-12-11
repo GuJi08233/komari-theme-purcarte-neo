@@ -1,11 +1,21 @@
-import { useState, useEffect, createContext, useContext } from "react";
+import { useState, useEffect, createContext, useContext, useRef, useCallback } from "react";
 import { useIsMobile } from "@/hooks/useMobile";
 import { useAppConfig } from "@/config";
-import { DEFAULT_CONFIG, allAppearance } from "@/config/default";
+import { DEFAULT_CONFIG, allAppearance, allColors } from "@/config/default";
 import type { AppearanceType, ColorType, ViewModeType } from "@/config/default";
 
 type themeAppearanceType = "light" | "dark";
 const defaultThemeAppearance: themeAppearanceType = "light";
+
+export interface StatusCardsVisibility {
+  currentTime: boolean;
+  currentOnline: boolean;
+  regionOverview: boolean;
+  trafficOverview: boolean;
+  networkSpeed: boolean;
+  assetValue: boolean;
+  monthlyExpense: boolean;
+}
 
 export interface ThemeContextType {
   appearance: themeAppearanceType;
@@ -15,17 +25,27 @@ export interface ThemeContextType {
   setColor: (color: ColorType) => void;
   viewMode: ViewModeType;
   setViewMode: (mode: ViewModeType) => void;
-  statusCardsVisibility: {
-    currentTime: boolean;
-    currentOnline: boolean;
-    regionOverview: boolean;
-    trafficOverview: boolean;
-    networkSpeed: boolean;
-  };
+  statusCardsVisibility: StatusCardsVisibility;
   setStatusCardsVisibility: (
-    visibility: Partial<ThemeContextType["statusCardsVisibility"]>
+    visibility: Partial<StatusCardsVisibility>
   ) => void;
+  privacyMode: boolean;
+  setPrivacyMode: (enabled: boolean) => void;
+  togglePrivacyMode: () => void;
+  pinnedUuids: string[];
+  togglePinNode: (uuid: string) => void;
+  isNodePinned: (uuid: string) => boolean;
 }
+
+const DEFAULT_VISIBILITY: StatusCardsVisibility = {
+  currentTime: true,
+  currentOnline: true,
+  regionOverview: true,
+  trafficOverview: true,
+  networkSpeed: true,
+  assetValue: true,
+  monthlyExpense: true,
+};
 
 export const ThemeContext = createContext<ThemeContextType>({
   appearance: defaultThemeAppearance,
@@ -35,26 +55,32 @@ export const ThemeContext = createContext<ThemeContextType>({
   setColor: () => {},
   viewMode: DEFAULT_CONFIG.selectedDefaultView as ViewModeType,
   setViewMode: () => {},
-  statusCardsVisibility: {
-    currentTime: true,
-    currentOnline: true,
-    regionOverview: true,
-    trafficOverview: true,
-    networkSpeed: true,
-  },
+  statusCardsVisibility: DEFAULT_VISIBILITY,
   setStatusCardsVisibility: () => {},
+  privacyMode: false,
+  setPrivacyMode: () => {},
+  togglePrivacyMode: () => {},
+  pinnedUuids: [],
+  togglePinNode: () => {},
+  isNodePinned: () => false,
 });
 
-/**
- * 将 Radix UI 的 "system" 外观转换为实际的 "light" 或 "dark" 外观
- * @param appearance - 上下文中的外观设置（"light"、"dark" 或 "system"）。
- * 返回 Radix UI 已解析的外观（ "light" 或 "dark"）
- */
+function parseStatusVisibility(str: string): StatusCardsVisibility {
+  const result: StatusCardsVisibility = { ...DEFAULT_VISIBILITY };
+  if (!str) return result;
+  str.split(",").forEach((item) => {
+    const [key, value] = item.split(":").map((s) => s.trim());
+    if (key in result) {
+      result[key as keyof StatusCardsVisibility] = value === "true";
+    }
+  });
+  return result;
+}
+
 export const useSystemTheme = (
   appearance: AppearanceType
 ): themeAppearanceType => {
   const [systemTheme, setSystemTheme] = useState<themeAppearanceType>(() => {
-    // Initial system theme detection
     if (typeof window !== "undefined" && window.matchMedia) {
       return window.matchMedia("(prefers-color-scheme: dark)").matches
         ? "dark"
@@ -64,43 +90,35 @@ export const useSystemTheme = (
   });
 
   useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) {
-      return;
-    }
-
+    if (typeof window === "undefined" || !window.matchMedia) return;
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-
     const handleChange = (e: MediaQueryListEvent) => {
       setSystemTheme(e.matches ? "dark" : "light");
     };
-
-    // Add listener for system theme changes
     mediaQuery.addEventListener("change", handleChange);
-
-    // Cleanup
     return () => mediaQuery.removeEventListener("change", handleChange);
   }, []);
 
-  // Return the resolved theme
   if (appearance === "system") {
     return systemTheme;
   }
-
   return appearance as themeAppearanceType;
 };
 
-const useStoredState = <T>(
+const useStoredState = <T,>(
   key: string,
   defaultValue: T,
-  validator?: (value: any) => value is T
+  validator?: (value: unknown) => value is T,
+  alwaysPersist = false
 ): [T, React.Dispatch<React.SetStateAction<T>>] => {
   const { enableLocalStorage } = useAppConfig();
+  const canPersist = alwaysPersist || enableLocalStorage;
 
   const [state, setState] = useState<T>(() => {
-    if (enableLocalStorage) {
+    if (canPersist) {
       try {
         const storedValue = localStorage.getItem(key);
-        if (storedValue) {
+        if (storedValue !== null) {
           const parsedValue = JSON.parse(storedValue);
           if (!validator || validator(parsedValue)) {
             return parsedValue as T;
@@ -108,24 +126,29 @@ const useStoredState = <T>(
         }
       } catch (error) {
         console.error("Error parsing stored state:", error);
-        // Fallback to default value if parsing fails
       }
     }
     return defaultValue;
   });
 
   useEffect(() => {
-    if (enableLocalStorage) {
+    if (canPersist) {
       try {
         localStorage.setItem(key, JSON.stringify(state));
       } catch (error) {
         console.error("Error setting stored state:", error);
       }
     }
-  }, [key, state, enableLocalStorage]);
+  }, [key, state, canPersist]);
 
   return [state, setState];
 };
+
+const VALID_VIEWS: ViewModeType[] = ["grid", "table", "compact"];
+const isValidView = (v: unknown): v is ViewModeType =>
+  typeof v === "string" && VALID_VIEWS.includes(v as ViewModeType);
+const isValidColor = (v: unknown): v is ColorType =>
+  typeof v === "string" && allColors.includes(v as ColorType);
 
 export const useThemeManager = () => {
   const {
@@ -133,56 +156,133 @@ export const useThemeManager = () => {
     selectThemeColor,
     selectedDefaultView,
     selectMobileDefaultView,
+    statusCardsVisibility: defaultStatusCardsVisibility,
+    enableLocalStorage,
   } = useAppConfig();
-  const defaultstatusCardsVisibility = useAppConfig().statusCardsVisibility;
   const isMobile = useIsMobile();
 
   const [appearance, setAppearance] = useStoredState<AppearanceType>(
-    "appearance",
+    "purcarte_neo_appearance",
     selectedDefaultAppearance,
-    (v): v is AppearanceType => allAppearance.includes(v)
+    (v): v is AppearanceType =>
+      typeof v === "string" && allAppearance.includes(v as AppearanceType)
   );
 
   const [color, setColor] = useStoredState<ColorType>(
-    "color",
-    selectThemeColor
+    "purcarte_neo_color",
+    selectThemeColor,
+    isValidColor
   );
 
-  const [viewMode, setViewMode] = useStoredState<ViewModeType>(
-    "nodeViewMode",
-    selectedDefaultView
-  );
-
+  // 仅当后台配置/实时预览中的 selectThemeColor 真正变化时才同步，不覆盖用户本地选择
+  const prevDefaultColorRef = useRef(selectThemeColor);
   useEffect(() => {
-    if (selectMobileDefaultView && isMobile) {
-      setViewMode(selectMobileDefaultView);
+    if (prevDefaultColorRef.current !== selectThemeColor) {
+      prevDefaultColorRef.current = selectThemeColor;
+      setColor(selectThemeColor);
     }
-    if (!isMobile) {
-      setViewMode(selectedDefaultView);
-    }
-  }, [isMobile, selectMobileDefaultView, selectedDefaultView, setViewMode]);
+  }, [selectThemeColor, setColor]);
 
-  const [statusCardsVisibility, setStatusCardsVisibility] = useStoredState(
-    "statusCardsVisibility",
-    (() => {
-      const visibility: { [key: string]: boolean } = {};
-      defaultstatusCardsVisibility.split(",").forEach((item) => {
-        const [key, value] = item.split(":");
-        visibility[key] = value === "true";
-      });
-      return visibility as ThemeContextType["statusCardsVisibility"];
-    })()
+  // 桌面与移动端视图偏好分离存储，修复原版每次挂载被默认视图覆盖的 Bug
+  const [desktopView, setDesktopView] = useStoredState<ViewModeType>(
+    "purcarte_neo_view_desktop",
+    selectedDefaultView,
+    isValidView
+  );
+  const [mobileView, setMobileView] = useStoredState<ViewModeType>(
+    "purcarte_neo_view_mobile",
+    selectMobileDefaultView || selectedDefaultView,
+    isValidView
   );
 
-  const handleSetStatusCardsVisibility = (
-    newVisibility: Partial<ThemeContextType["statusCardsVisibility"]>
-  ) => {
-    setStatusCardsVisibility((prev) => ({ ...prev, ...newVisibility }));
+  const prevDesktopDefaultRef = useRef(selectedDefaultView);
+  useEffect(() => {
+    if (prevDesktopDefaultRef.current !== selectedDefaultView || !enableLocalStorage) {
+      prevDesktopDefaultRef.current = selectedDefaultView;
+      setDesktopView(selectedDefaultView);
+    }
+  }, [selectedDefaultView, enableLocalStorage, setDesktopView]);
+
+  const prevMobileDefaultRef = useRef(selectMobileDefaultView);
+  useEffect(() => {
+    if (prevMobileDefaultRef.current !== selectMobileDefaultView || !enableLocalStorage) {
+      prevMobileDefaultRef.current = selectMobileDefaultView;
+      setMobileView(selectMobileDefaultView || selectedDefaultView);
+    }
+  }, [selectMobileDefaultView, selectedDefaultView, enableLocalStorage, setMobileView]);
+
+  const viewMode = isMobile ? mobileView : desktopView;
+  const setViewMode = useCallback(
+    (mode: ViewModeType) => {
+      if (isMobile) {
+        setMobileView(mode);
+      } else {
+        setDesktopView(mode);
+      }
+    },
+    [isMobile, setMobileView, setDesktopView]
+  );
+
+  const parsedDefaultVisibility = parseStatusVisibility(
+    defaultStatusCardsVisibility
+  );
+  const [rawVisibility, setRawVisibility] = useStoredState<
+    Partial<StatusCardsVisibility>
+  >("purcarte_neo_status_cards", parsedDefaultVisibility);
+
+  const statusCardsVisibility: StatusCardsVisibility = {
+    ...parsedDefaultVisibility,
+    ...rawVisibility,
   };
 
-  useEffect(() => {
-    setColor(selectThemeColor);
-  }, [selectThemeColor, setColor]);
+  const handleSetStatusCardsVisibility = useCallback(
+    (newVisibility: Partial<StatusCardsVisibility>) => {
+      setRawVisibility((prev) => ({
+        ...parsedDefaultVisibility,
+        ...prev,
+        ...newVisibility,
+      }));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [defaultStatusCardsVisibility, setRawVisibility]
+  );
+
+  // 隐私模式（仅存于本地，便于截图分享）
+  const [privacyMode, setPrivacyMode] = useStoredState<boolean>(
+    "purcarte_neo_privacy",
+    false,
+    (v): v is boolean => typeof v === "boolean",
+    true
+  );
+
+  const togglePrivacyMode = useCallback(() => {
+    setPrivacyMode((prev) => !prev);
+  }, [setPrivacyMode]);
+
+  // 本地星标置顶节点
+  const [pinnedUuids, setPinnedUuids] = useStoredState<string[]>(
+    "purcarte_neo_pinned_nodes",
+    [],
+    (v): v is string[] =>
+      Array.isArray(v) && v.every((item) => typeof item === "string"),
+    true
+  );
+
+  const togglePinNode = useCallback(
+    (uuid: string) => {
+      setPinnedUuids((prev) =>
+        prev.includes(uuid)
+          ? prev.filter((id) => id !== uuid)
+          : [uuid, ...prev]
+      );
+    },
+    [setPinnedUuids]
+  );
+
+  const isNodePinned = useCallback(
+    (uuid: string) => pinnedUuids.includes(uuid),
+    [pinnedUuids]
+  );
 
   const resolvedAppearance = useSystemTheme(appearance);
 
@@ -196,8 +296,15 @@ export const useThemeManager = () => {
     setViewMode,
     statusCardsVisibility,
     setStatusCardsVisibility: handleSetStatusCardsVisibility,
+    privacyMode,
+    setPrivacyMode,
+    togglePrivacyMode,
+    pinnedUuids,
+    togglePinNode,
+    isNodePinned,
   };
 };
+
 export const useTheme = () => {
   const context = useContext(ThemeContext);
   if (context === undefined) {

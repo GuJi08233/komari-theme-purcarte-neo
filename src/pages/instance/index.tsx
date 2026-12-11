@@ -14,6 +14,10 @@ import { useAppConfig } from "@/config";
 import { useIsMobile } from "@/hooks/useMobile";
 import { useLocale } from "@/config/hooks";
 import { Card } from "@/components/ui/card";
+import {
+  getMaxLoadRetentionHours,
+  getMaxPingRetentionHours,
+} from "@/utils/metricRetention";
 
 const InstancePage = () => {
   const { uuid } = useParams<{ uuid: string }>();
@@ -37,9 +41,8 @@ const InstancePage = () => {
   const isMobile = useIsMobile();
   const { t } = useLocale();
 
-  const maxRecordPreserveTime = publicSettings?.record_preserve_time || 0; // 默认0表示关闭
-  const maxPingRecordPreserveTime =
-    publicSettings?.ping_record_preserve_time || 24; // 默认1天
+  const maxRecordPreserveTime = getMaxLoadRetentionHours(publicSettings);
+  const maxPingRecordPreserveTime = getMaxPingRetentionHours(publicSettings);
 
   const timeRanges = useMemo(() => {
     return [

@@ -24,6 +24,10 @@ import {
   calculateTaskStats,
   interpolateNullsLinear,
 } from "@/utils/RecordHelper";
+import {
+  calculateAutoMaxPoints,
+  lttbDownsamplePreservingGaps,
+} from "@/utils/downsample";
 import { useAppConfig } from "@/config";
 import { CustomTooltip } from "@/components/ui/tooltip";
 import Tips from "@/components/ui/tips";
@@ -36,7 +40,8 @@ interface PingChartProps {
 }
 
 const PingChart = memo(({ node, hours }: PingChartProps) => {
-  const { enableConnectBreaks, pingChartMaxPoints } = useAppConfig();
+  const { enableConnectBreaks, enableCutPeak, pingChartMaxPoints } =
+    useAppConfig();
   const { loading, error, pingHistory } = usePingChart(node, hours);
   const [visiblePingTasks, setVisiblePingTasks] = useState<number[]>([]);
   const [timeRange, setTimeRange] = useState<[number, number] | null>(null);
@@ -44,7 +49,7 @@ const PingChart = memo(({ node, hours }: PingChartProps) => {
     startIndex?: number;
     endIndex?: number;
   }>({});
-  const [cutPeak, setCutPeak] = useState(false);
+  const [cutPeak, setCutPeak] = useState(enableCutPeak);
   const [connectBreaks, setConnectBreaks] = useState(enableConnectBreaks);
   const [isResetting, setIsResetting] = useState(false);
   const isMobile = useIsMobile();
@@ -166,20 +171,20 @@ const PingChart = memo(({ node, hours }: PingChartProps) => {
       });
     });
 
-    if (full.length > pingChartMaxPoints && pingChartMaxPoints > 0) {
-      const samplingFactor = Math.ceil(full.length / pingChartMaxPoints);
-      const sampledData = [];
-      for (let i = 0; i < full.length; i += samplingFactor) {
-        sampledData.push(full[i]);
-      }
-      full = sampledData;
+    const targetMaxPoints =
+      pingChartMaxPoints > 0
+        ? pingChartMaxPoints
+        : calculateAutoMaxPoints(hours, isMobile);
+
+    if (full.length > targetMaxPoints) {
+      full = lttbDownsamplePreservingGaps(full, keys, targetMaxPoints);
     }
 
     return full.map((d: any) => ({
       ...d,
       time: new Date(d.time).getTime(),
     }));
-  }, [midData, cutPeak, pingHistory?.tasks, pingChartMaxPoints]);
+  }, [midData, cutPeak, pingHistory?.tasks, pingChartMaxPoints, hours, isMobile]);
 
   const handleTaskVisibilityToggle = (taskId: number) => {
     setVisiblePingTasks((prev) =>

@@ -10,12 +10,22 @@ import {
   SunMoon,
   CircleUserIcon,
   Menu,
+  SlidersHorizontal,
+  Activity,
+  Wallet,
+  Megaphone,
+  Eye,
+  EyeOff,
+  AlertTriangle,
+  Palette,
 } from "lucide-react";
 import { forwardRef, useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAppConfig } from "@/config";
+import { allColors, type ColorType } from "@/config/default";
 import { useTheme } from "@/hooks/useTheme";
 import { useIsMobile } from "@/hooks/useMobile";
+import { useFinance } from "@/contexts/FinanceContext";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,6 +49,12 @@ interface HeaderProps extends Partial<StatsBarProps> {
   setSearchTerm?: (term: string) => void;
   setIsSettingsOpen?: (isOpen: boolean) => void;
   isSettingsOpen?: boolean;
+  activeAdvancedFilterCount?: number;
+  onOpenAdvancedSearch?: () => void;
+  onOpenAnnouncement?: () => void;
+  alertCount?: number;
+  onJumpToAlert?: () => void;
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
 }
 
 const ViewModeIcons = {
@@ -123,7 +139,7 @@ const ViewModeSwitcher = ({ isMobile }: { isMobile?: boolean }) => {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon">
+        <Button variant="ghost" size="icon" title={t("header.toggleView")}>
           <Icon className="size-5 text-primary" />
         </Button>
       </DropdownMenuTrigger>
@@ -158,7 +174,7 @@ const ThemeSwitcher = ({ isMobile }: { isMobile?: boolean }) => {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon">
+        <Button variant="ghost" size="icon" title={t("header.toggleTheme")}>
           <Icon className="size-5 text-primary" />
         </Button>
       </DropdownMenuTrigger>
@@ -166,6 +182,64 @@ const ThemeSwitcher = ({ isMobile }: { isMobile?: boolean }) => {
         align="end"
         className="purcarte-blur mt-[.5rem] border-(--accent-4)/50 rounded-xl">
         <ThemeMenuItems setAppearance={setAppearance} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+};
+
+const AccentColorSwitcher = ({ isMobile }: { isMobile?: boolean }) => {
+  const { enableHeaderThemeColorSwitcher } = useAppConfig();
+  const { color, setColor } = useTheme();
+  const { t } = useLocale();
+
+  if (!enableHeaderThemeColorSwitcher) return null;
+
+  const grid = (
+    <div className="p-2 grid grid-cols-6 gap-1.5 w-48">
+      {allColors.map((c: ColorType) => (
+        <button
+          key={c}
+          type="button"
+          title={c}
+          data-accent-color={c}
+          onClick={() => setColor(c)}
+          className={cn(
+            "size-6 rounded-full border transition-transform hover:scale-110",
+            color === c
+              ? "ring-2 ring-foreground ring-offset-1 scale-110"
+              : "border-white/30"
+          )}
+          style={{ backgroundColor: "var(--accent-9)" }}
+        />
+      ))}
+    </div>
+  );
+
+  if (isMobile) {
+    return (
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>
+          <Palette className="size-4 mr-2 text-primary" />
+          <span>{t("header.toggleColor")}</span>
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="purcarte-blur border-(--accent-4)/50 rounded-xl">
+          {grid}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+    );
+  }
+
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" title={t("header.toggleColor")}>
+          <Palette className="size-5 text-primary" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="purcarte-blur mt-[.5rem] border-(--accent-4)/50 rounded-xl">
+        {grid}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -193,7 +267,11 @@ const AdminButton = ({ isMobile }: { isMobile?: boolean }) => {
   }
 
   return (
-    <a href="/admin" target="_blank" rel="noopener noreferrer">
+    <a
+      href="/admin"
+      target="_blank"
+      rel="noopener noreferrer"
+      title={t("header.admin")}>
       <Button variant="ghost" size="icon">
         <CircleUserIcon className="size-5 text-primary" />
       </Button>
@@ -205,59 +283,83 @@ const SearchBar = ({
   isMobile,
   searchTerm,
   setSearchTerm,
+  activeAdvancedFilterCount = 0,
+  onOpenAdvancedSearch,
+  searchInputRef,
 }: {
   isMobile?: boolean;
   searchTerm: string;
   setSearchTerm: (term: string) => void;
+  activeAdvancedFilterCount?: number;
+  onOpenAdvancedSearch?: () => void;
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
 }) => {
   const { t } = useLocale();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const { enableSearchButton } = useAppConfig();
+  const { enableSearchButton, enableAdvancedSearch } = useAppConfig();
+
+  useEffect(() => {
+    if (searchTerm) setIsSearchOpen(true);
+  }, [searchTerm]);
 
   if (!enableSearchButton || searchTerm === undefined || !setSearchTerm) {
     return null;
   }
 
+  const hasFilterIndicator = Boolean(searchTerm) || activeAdvancedFilterCount > 0;
+
   if (isMobile) {
     return (
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" className="relative group">
-            <Search className="size-5 text-primary" />
-            {searchTerm && (
-              <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-(--accent-indicator) transform -translate-x-1/2"></span>
-            )}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          className="purcarte-blur border-(--accent-4)/50 rounded-xl w-[90vw] translate-x-[5vw] mt-[.5rem] max-w-screen-2xl">
-          <div className="p-2">
-            <Input
-              type="search"
-              placeholder={t("search.placeholder")}
-              className="w-full"
-              value={searchTerm}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                setSearchTerm(e.target.value)
-              }
-            />
-          </div>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <div className="flex items-center gap-0.5">
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" className="relative group">
+              <Search className="size-5 text-primary" />
+              {searchTerm && (
+                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-(--accent-indicator)"></span>
+              )}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="purcarte-blur border-(--accent-4)/50 rounded-xl w-[90vw] translate-x-[5vw] mt-[.5rem] max-w-screen-2xl">
+            <div className="p-2 flex items-center gap-2">
+              <Input
+                type="search"
+                placeholder={t("search.placeholder")}
+                className="w-full"
+                value={searchTerm}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setSearchTerm(e.target.value)
+                }
+              />
+              {enableAdvancedSearch && onOpenAdvancedSearch && (
+                <Button
+                  size="icon"
+                  variant="secondary"
+                  onClick={onOpenAdvancedSearch}
+                  title={t("search.advanced")}>
+                  <SlidersHorizontal className="size-4" />
+                </Button>
+              )}
+            </div>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     );
   }
 
   return (
-    <>
+    <div className="flex items-center gap-1">
       <div
-        className={`flex items-center transition-all duration-300 ease-in-out overflow-hidden transform ${
-          isSearchOpen ? "w-48 opacity-100" : "w-0 opacity-0"
+        className={`flex items-center transition-all duration-300 ease-in-out overflow-hidden ${
+          isSearchOpen ? "w-52 opacity-100" : "w-0 opacity-0"
         }`}>
         <Input
+          ref={searchInputRef}
           type="search"
           placeholder={t("search.placeholder")}
-          className={`transition-all duration-300 ease-in-out ${
+          className={`h-8 text-xs transition-all duration-300 ease-in-out ${
             !isSearchOpen && "invisible"
           }`}
           value={searchTerm}
@@ -269,14 +371,38 @@ const SearchBar = ({
       <Button
         variant="ghost"
         size="icon"
+        title="搜索（快捷键 /）"
         className="relative group"
-        onClick={() => setIsSearchOpen(!isSearchOpen)}>
+        onClick={() => {
+          setIsSearchOpen((prev) => {
+            const next = !prev;
+            if (next) {
+              setTimeout(() => searchInputRef?.current?.focus(), 60);
+            }
+            return next;
+          });
+        }}>
         <Search className="size-5 text-primary" />
-        {searchTerm && (
-          <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-(--accent-indicator) transform -translate-x-1/2"></span>
+        {hasFilterIndicator && (
+          <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-(--accent-indicator)"></span>
         )}
       </Button>
-    </>
+      {enableAdvancedSearch && onOpenAdvancedSearch && (
+        <Button
+          variant="ghost"
+          size="icon"
+          title={t("search.advanced")}
+          className="relative"
+          onClick={onOpenAdvancedSearch}>
+          <SlidersHorizontal className="size-4 text-primary" />
+          {activeAdvancedFilterCount > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-(--accent-9) text-white text-[10px] leading-4 font-bold">
+              {activeAdvancedFilterCount}
+            </span>
+          )}
+        </Button>
+      )}
+    </div>
   );
 };
 
@@ -287,9 +413,16 @@ export const Header = forwardRef<HTMLElement, HeaderProps>((props, ref) => {
     setSearchTerm,
     setIsSettingsOpen,
     isSettingsOpen,
+    activeAdvancedFilterCount,
+    onOpenAdvancedSearch,
+    onOpenAnnouncement,
+    alertCount = 0,
+    onJumpToAlert,
+    searchInputRef,
   } = props;
   const location = useLocation();
-  const isInstancePage = location.pathname.startsWith("/instance");
+  const navigate = useNavigate();
+  const isHomePage = location.pathname === "/";
   const {
     selectedHeaderStyle,
     enableTitle,
@@ -299,7 +432,16 @@ export const Header = forwardRef<HTMLElement, HeaderProps>((props, ref) => {
     isShowStatsInHeader,
     siteStatus,
     isShowConfigEditButtonInLogined,
+    enablePingOverview,
+    enableFinanceTools,
+    enableAnnouncement,
+    announcementContent,
+    enablePrivacyModeToggle,
+    enableAlertSummary,
   } = useAppConfig();
+  const { privacyMode, togglePrivacyMode } = useTheme();
+  const { setIsFinanceOpen } = useFinance();
+  const { t } = useLocale();
   const isMobile = useIsMobile();
 
   useEffect(() => {
@@ -308,44 +450,67 @@ export const Header = forwardRef<HTMLElement, HeaderProps>((props, ref) => {
     }
   }, [titleText]);
 
+  const hasAnnouncement =
+    enableAnnouncement && Boolean(announcementContent?.trim());
+
   return (
     <header
       ref={ref}
       className={cn(
         selectedHeaderStyle === "levitation" ? "fixed" : "sticky",
-        "top-0 left-0 right-0 flex z-10"
+        "top-0 left-0 right-0 flex z-20"
       )}
       style={{
         right: isSettingsOpen && !isMobile ? "var(--setting-width)" : "0",
       }}>
       <Card className="rounded-none w-full flex items-center justify-center">
-        <div className="w-(--main-width) max-w-screen-2xl py-2 flex items-center justify-between">
-          <div className="flex items-center theme-text-shadow text-accent-foreground">
-            <a href="/" className="flex items-center gap-2 text-2xl font-bold">
+        <div className="w-(--main-width) max-w-screen-2xl py-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 theme-text-shadow text-accent-foreground min-w-0">
+            <Link
+              to="/"
+              className="flex items-center gap-2 text-xl sm:text-2xl font-bold truncate">
               {enableLogo && logoUrl && (
-                <img src={logoUrl} alt="logo" className="h-8" />
+                <img src={logoUrl} alt="logo" className="h-8 shrink-0" />
               )}
-              {enableTitle && <span>{titleText}</span>}
-            </a>
+              {enableTitle && <span className="truncate">{titleText}</span>}
+            </Link>
+
+            {/* StatusWall 风格异常聚合快速跳转胶囊 */}
+            {!isPrivate &&
+              isHomePage &&
+              enableAlertSummary &&
+              alertCount > 0 &&
+              onJumpToAlert && (
+                <button
+                  type="button"
+                  onClick={onJumpToAlert}
+                  title="点击依次定位到异常/告警节点"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition-colors shrink-0">
+                  <AlertTriangle className="size-3.5" />
+                  <span className="tabular-nums">
+                    {t("header.alertsAttention", { count: alertCount })}
+                  </span>
+                </button>
+              )}
           </div>
 
-          {!isInstancePage &&
-            isShowStatsInHeader &&
-            !isMobile &&
-            !isPrivate && (
-              <div className="flex-1 flex justify-center">
-                <StatsBar {...(props as Required<StatsBarProps>)} />
-              </div>
-            )}
+          {isHomePage && isShowStatsInHeader && !isMobile && !isPrivate && (
+            <div className="flex-1 flex justify-center overflow-hidden">
+              <StatsBar {...(props as Required<StatsBarProps>)} />
+            </div>
+          )}
 
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-1 shrink-0">
             {isMobile ? (
               <>
-                {!isInstancePage && (
+                {isHomePage && !isPrivate && (
                   <SearchBar
                     isMobile
                     searchTerm={searchTerm!}
                     setSearchTerm={setSearchTerm!}
+                    activeAdvancedFilterCount={activeAdvancedFilterCount}
+                    onOpenAdvancedSearch={onOpenAdvancedSearch}
+                    searchInputRef={searchInputRef}
                   />
                 )}
                 <DropdownMenu modal={false}>
@@ -355,30 +520,112 @@ export const Header = forwardRef<HTMLElement, HeaderProps>((props, ref) => {
                       size="icon"
                       className="relative group">
                       <Menu className="size-5 text-primary transition-transform duration-300 group-data-[state=open]:rotate-180" />
-                      <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-(--accent-indicator) transform -translate-x-1/2 scale-0 transition-transform duration-300 group-data-[state=open]:scale-100"></span>
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
                     align="end"
                     className="purcarte-blur mt-[.5rem] border-(--accent-4)/50 rounded-xl">
-                    {!isInstancePage && <ViewModeSwitcher isMobile />}
+                    {isHomePage && !isPrivate && <ViewModeSwitcher isMobile />}
+                    {!isPrivate && enablePingOverview && (
+                      <DropdownMenuItem onClick={() => navigate("/ping-overview")}>
+                        <Activity className="size-4 mr-2 text-primary" />
+                        <span>{t("header.pingOverview")}</span>
+                      </DropdownMenuItem>
+                    )}
+                    {!isPrivate && enableFinanceTools && (
+                      <DropdownMenuItem onClick={() => setIsFinanceOpen(true)}>
+                        <Wallet className="size-4 mr-2 text-primary" />
+                        <span>{t("header.finance")}</span>
+                      </DropdownMenuItem>
+                    )}
+                    {hasAnnouncement && onOpenAnnouncement && (
+                      <DropdownMenuItem onClick={onOpenAnnouncement}>
+                        <Megaphone className="size-4 mr-2 text-primary" />
+                        <span>{t("header.announcement")}</span>
+                      </DropdownMenuItem>
+                    )}
+                    {!isPrivate && enablePrivacyModeToggle && (
+                      <DropdownMenuItem onClick={togglePrivacyMode}>
+                        {privacyMode ? (
+                          <EyeOff className="size-4 mr-2 text-amber-500" />
+                        ) : (
+                          <Eye className="size-4 mr-2 text-primary" />
+                        )}
+                        <span>
+                          {privacyMode
+                            ? t("header.privacyOn")
+                            : t("header.privacyOff")}
+                        </span>
+                      </DropdownMenuItem>
+                    )}
                     <ThemeSwitcher isMobile />
+                    <AccentColorSwitcher isMobile />
                     <AdminButton isMobile />
                   </DropdownMenuContent>
                 </DropdownMenu>
               </>
             ) : (
               <>
-                {!isInstancePage && (
+                {isHomePage && !isPrivate && (
                   <>
                     <SearchBar
                       searchTerm={searchTerm!}
                       setSearchTerm={setSearchTerm!}
+                      activeAdvancedFilterCount={activeAdvancedFilterCount}
+                      onOpenAdvancedSearch={onOpenAdvancedSearch}
+                      searchInputRef={searchInputRef}
                     />
                     <ViewModeSwitcher />
                   </>
                 )}
+                {!isPrivate && enablePingOverview && (
+                  <Button
+                    variant={
+                      location.pathname === "/ping-overview"
+                        ? "secondary"
+                        : "ghost"
+                    }
+                    size="icon"
+                    title={t("header.pingOverview")}
+                    onClick={() => navigate("/ping-overview")}>
+                    <Activity className="size-5 text-primary" />
+                  </Button>
+                )}
+                {!isPrivate && enableFinanceTools && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title={t("header.finance")}
+                    onClick={() => setIsFinanceOpen(true)}>
+                    <Wallet className="size-5 text-primary" />
+                  </Button>
+                )}
+                {hasAnnouncement && onOpenAnnouncement && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title={t("header.announcement")}
+                    onClick={onOpenAnnouncement}>
+                    <Megaphone className="size-5 text-primary" />
+                  </Button>
+                )}
+                {!isPrivate && enablePrivacyModeToggle && (
+                  <Button
+                    variant={privacyMode ? "secondary" : "ghost"}
+                    size="icon"
+                    title={`${
+                      privacyMode ? t("header.privacyOn") : t("header.privacyOff")
+                    }（快捷键 P）`}
+                    onClick={togglePrivacyMode}>
+                    {privacyMode ? (
+                      <EyeOff className="size-5 text-amber-500" />
+                    ) : (
+                      <Eye className="size-5 text-primary" />
+                    )}
+                  </Button>
+                )}
                 <ThemeSwitcher />
+                <AccentColorSwitcher />
                 <AdminButton />
               </>
             )}

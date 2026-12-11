@@ -6,6 +6,7 @@ import {
   MemoryStickIcon,
   HardDriveIcon,
   ChevronRight,
+  Star,
 } from "lucide-react";
 import Flag from "./Flag";
 import { Tag } from "../ui/tag";
@@ -18,6 +19,8 @@ import Instance from "@/pages/instance/Instance";
 import PingChart from "@/pages/instance/PingChart";
 import { useAppConfig } from "@/config";
 import { useLocale } from "@/config/hooks";
+import { useTheme } from "@/hooks/useTheme";
+import { getDisplayNodeName } from "@/utils/privacyHelper";
 import { Card } from "../ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
@@ -52,10 +55,11 @@ export const NodeTable = ({
             <div className="col-span-1">{t("node.traffic")}</div>
             <div className="col-span-1">{t("node.load")}</div>
           </Card>
-          {nodes.map((node) => (
+          {nodes.map((node, index) => (
             <NodeTableRow
               key={node.uuid}
               node={node}
+              index={index}
               enableSwap={enableSwap}
               enableListItemProgressBar={enableListItemProgressBar}
               selectTrafficProgressStyle={selectTrafficProgressStyle}
@@ -69,6 +73,7 @@ export const NodeTable = ({
 
 interface NodeTableRowProps {
   node: NodeData;
+  index: number;
   enableSwap: boolean;
   enableListItemProgressBar: boolean;
   selectTrafficProgressStyle: "circular" | "linear";
@@ -76,6 +81,7 @@ interface NodeTableRowProps {
 
 const NodeTableRow = ({
   node,
+  index,
   enableSwap,
   enableListItemProgressBar,
   selectTrafficProgressStyle,
@@ -92,6 +98,7 @@ const NodeTableRow = ({
   const {
     stats,
     isOnline,
+    hasPriceTag,
     tagList,
     cpuUsage,
     memUsage,
@@ -103,19 +110,33 @@ const NodeTableRow = ({
     daysLeftStatus,
     daysLeftPercentage,
     daysLeftText,
+    alertInfo,
   } = useNodeCommons(node);
   const gridCols = enableSwap ? "grid-cols-9" : "grid-cols-8";
-  const { pingChartTimeInPreview, enableInstanceDetail, enablePingChart } =
-    useAppConfig();
+  const {
+    pingChartTimeInPreview,
+    enableInstanceDetail,
+    enablePingChart,
+    enablePinNodes,
+  } = useAppConfig();
+  const { privacyMode, isNodePinned, togglePinNode } = useTheme();
   const { t } = useLocale();
+  const pinned = isNodePinned(node.uuid);
+  const displayName = getDisplayNodeName(node.name, privacyMode, index);
 
   return (
     <Card
-      className={
+      data-node-uuid={node.uuid}
+      className={cn(
+        "node-live-surface",
         !isOnline
           ? "striped-bg-red-translucent-diagonal ring-2 ring-red-500/50"
+          : alertInfo.severity === 2
+          ? "ring-2 ring-rose-500/50"
+          : alertInfo.severity === 1
+          ? "ring-1 ring-amber-500/50"
           : ""
-      }>
+      )}>
       <div
         onClick={() => setIsOpen(!isOpen)}
         className={`grid ${gridCols} text-center gap-4 p-2 text-nowrap items-center text-primary transition-colors duration-200 cursor-pointer`}>
@@ -127,13 +148,39 @@ const NodeTableRow = ({
           />
           <Flag flag={node.region} />
           <div className="ml-2 w-[85%] space-y-1">
-            <Link
-              to={`/instance/${node.uuid}`}
-              onClick={(e) => e.stopPropagation()}
-              className="hover:underline hover:text-(--accent-11)">
-              <div className="text-base font-bold">{node.name}</div>
-            </Link>
-            <Tag className="text-xs" tags={tagList} />
+            <div className="flex items-center gap-1.5">
+              <Link
+                to={`/instance/${node.uuid}`}
+                onClick={(e) => e.stopPropagation()}
+                className="hover:underline hover:text-(--accent-11) truncate">
+                <div className="text-base font-bold truncate">{displayName}</div>
+              </Link>
+              {enablePinNodes && (
+                <button
+                  type="button"
+                  title={pinned ? t("node.unpin") : t("node.pin")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    togglePinNode(node.uuid);
+                  }}
+                  className="p-0.5 rounded hover:bg-(--accent-a4) shrink-0">
+                  <Star
+                    className={`size-3.5 ${
+                      pinned
+                        ? "fill-amber-400 text-amber-400"
+                        : "text-secondary-foreground/50 hover:text-foreground"
+                    }`}
+                  />
+                </button>
+              )}
+            </div>
+            {!privacyMode && (
+              <Tag
+                className="text-xs"
+                tags={tagList}
+                priceNode={hasPriceTag ? node : undefined}
+              />
+            )}
             {daysLeftStatus !== "none" && (
               <div
                 className="text-xs"

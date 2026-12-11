@@ -88,15 +88,28 @@ function useNodesInternal() {
 
   const getNodesByGroup = useCallback(
     (group: string) => {
-      return staticNodes.filter((node) => node.group === group);
+      return staticNodes.filter((node) =>
+        (node.group || "")
+          .split(";")
+          .map((g) => g.trim())
+          .filter(Boolean)
+          .includes(group)
+      );
     },
     [staticNodes]
   );
 
   const getGroups = useCallback(() => {
-    return Array.from(
-      new Set(staticNodes.map((node) => node.group).filter(Boolean))
-    );
+    const set = new Set<string>();
+    for (const node of staticNodes) {
+      if (!node.group) continue;
+      node.group
+        .split(";")
+        .map((g) => g.trim())
+        .filter(Boolean)
+        .forEach((g) => set.add(g));
+    }
+    return Array.from(set);
   }, [staticNodes]);
 
   return {

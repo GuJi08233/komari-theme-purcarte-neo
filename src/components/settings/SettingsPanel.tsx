@@ -30,6 +30,7 @@ const SettingsPanel = ({ isOpen, onClose }: SettingsPanelProps) => {
   const isMobile = useIsMobile();
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const toastId = useRef<string | number | null>(null);
+  const isSyncingRef = useRef(true);
 
   useEffect(() => {
     const fetchSettingsConfig = async () => {
@@ -50,16 +51,24 @@ const SettingsPanel = ({ isOpen, onClose }: SettingsPanelProps) => {
   }, [publicSettings?.theme, t]);
 
   useEffect(() => {
-    setEditingConfig(publicSettings?.theme_settings || {});
+    isSyncingRef.current = true;
+    setEditingConfig((publicSettings?.theme_settings as Partial<ConfigOptions>) || {});
+    setHasUnsavedChanges(false);
   }, [publicSettings?.theme_settings]);
 
   useEffect(() => {
-    updatePreviewConfig(editingConfig);
+    if (isSyncingRef.current) {
+      isSyncingRef.current = false;
+      return;
+    }
+    if (isPreviewing) {
+      updatePreviewConfig(editingConfig);
+    }
     const hasChanges =
       JSON.stringify(editingConfig) !==
       JSON.stringify(publicSettings?.theme_settings || {});
     setHasUnsavedChanges(hasChanges);
-  }, [editingConfig, publicSettings?.theme_settings, updatePreviewConfig]);
+  }, [editingConfig, isPreviewing, publicSettings?.theme_settings, updatePreviewConfig]);
 
   useEffect(() => {
     return () => {

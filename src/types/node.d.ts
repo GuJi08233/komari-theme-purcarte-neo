@@ -62,9 +62,11 @@ export interface PublicInfo {
   oauth_enable: boolean;
   oauth_provider: string | null;
   ping_record_preserve_time: number;
+  ping_metric_retention_days?: number;
   private_site: boolean;
   record_enabled: boolean;
   record_preserve_time: number;
+  load_metric_retention_days?: number;
   sitename: string;
   theme: string;
   theme_settings: object | null;
@@ -103,6 +105,8 @@ export interface PingTask {
   interval: number;
   name: string;
   loss: number;
+  weight?: number;
+  type?: string;
 }
 
 export interface PingHistoryResponse {

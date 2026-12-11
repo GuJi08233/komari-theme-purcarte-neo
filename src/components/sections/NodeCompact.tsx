@@ -10,13 +10,17 @@ import {
   ArrowUpDownIcon,
   GaugeIcon,
   Info,
+  Star,
 } from "lucide-react";
 import Flag from "./Flag";
 import { Tag } from "../ui/tag";
 import { DaysLeftBar } from "../ui/days-left-bar";
 import { useNodeCommons } from "@/hooks/useNodeCommons";
-import { useLocale } from "@/config/hooks";
+import { useAppConfig, useLocale } from "@/config/hooks";
+import { useTheme } from "@/hooks/useTheme";
 import { NodeDisplayContainer } from "./NodeDisplay";
+import { MiniPingStrip } from "@/components/neo/MiniPingStrip";
+import { getDisplayNodeName } from "@/utils/privacyHelper";
 
 interface NodeCompactContainerProps {
   nodes: NodeData[];
@@ -25,10 +29,11 @@ interface NodeCompactContainerProps {
 export const NodeCompactContainer = ({ nodes }: NodeCompactContainerProps) => {
   return (
     <NodeDisplayContainer nodes={nodes}>
-      {(node, onShowDetails) => (
+      {(node, onShowDetails, index) => (
         <NodeCompact
           key={node.uuid}
           node={node}
+          index={index}
           onShowDetails={onShowDetails}
         />
       )}
@@ -38,13 +43,19 @@ export const NodeCompactContainer = ({ nodes }: NodeCompactContainerProps) => {
 
 interface NodeCompactProps {
   node: NodeData;
+  index: number;
   onShowDetails: () => void;
 }
 
-export const NodeCompact = ({ node, onShowDetails }: NodeCompactProps) => {
+export const NodeCompact = ({
+  node,
+  index,
+  onShowDetails,
+}: NodeCompactProps) => {
   const {
     stats,
     isOnline,
+    hasPriceTag,
     tagList,
     cpuUsage,
     memUsage,
@@ -54,41 +65,90 @@ export const NodeCompact = ({ node, onShowDetails }: NodeCompactProps) => {
     daysLeftStatus,
     daysLeftPercentage,
     daysLeftText,
+    alertInfo,
   } = useNodeCommons(node);
+  const { enablePinNodes } = useAppConfig();
+  const { privacyMode, isNodePinned, togglePinNode } = useTheme();
   const { t } = useLocale();
+
+  const pinned = isNodePinned(node.uuid);
+  const displayName = getDisplayNodeName(node.name, privacyMode, index);
+
+  const alertBorderClass = !isOnline
+    ? "striped-bg-red-translucent-diagonal ring-2 ring-red-500/50"
+    : alertInfo.severity === 2
+    ? "ring-2 ring-rose-500/55"
+    : alertInfo.severity === 1
+    ? "ring-1 ring-amber-500/55"
+    : "";
 
   return (
     <Card
-      className={`flex flex-col mx-auto w-full max-w-sm ${
-        isOnline
-          ? ""
-          : "striped-bg-red-translucent-diagonal ring-2 ring-red-500/50"
-      }`}>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
+      data-node-uuid={node.uuid}
+      className={`relative overflow-hidden flex flex-col mx-auto w-full max-w-sm node-live-surface ${alertBorderClass}`}>
+      {alertInfo.severity > 0 && (
+        <div
+          className={`absolute top-0 left-0 right-0 h-0.5 ${
+            alertInfo.severity === 2 || !isOnline
+              ? "bg-rose-500"
+              : "bg-amber-400"
+          }`}
+        />
+      )}
+
+      <CardHeader className="flex flex-row items-center justify-between gap-1 space-y-0 pb-1">
         <Link
           to={`/instance/${node.uuid}`}
-          className="hover:underline hover:text-(--accent-11)">
-          <div className="flex items-center gap-2">
-            <Flag flag={node.region} size={"4"}></Flag>
+          className="hover:underline hover:text-(--accent-11) min-w-0 flex-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <Flag flag={node.region} size={"4"} />
             <img
               src={getOSImage(node.os)}
               alt={node.os}
-              className="size-4 object-contain"
+              className="size-4 object-contain shrink-0"
               loading="lazy"
             />
-            <CardTitle className="text-sm font-bold">{node.name}</CardTitle>
+            <CardTitle className="text-sm font-bold truncate">
+              {displayName}
+            </CardTitle>
           </div>
         </Link>
-        <button onClick={onShowDetails}>
-          <Info className="size-4" />
-        </button>
-      </CardHeader>
-      <CardContent className="flex-grow space-y-1 text-xs flex-shrink-0">
-        <div className="flex flex-wrap gap-1">
-          <Tag tags={tagList} />
+        <div className="flex items-center gap-1 shrink-0">
+          {enablePinNodes && (
+            <button
+              type="button"
+              title={pinned ? t("node.unpin") : t("node.pin")}
+              onClick={(e) => {
+                e.stopPropagation();
+                togglePinNode(node.uuid);
+              }}
+              className="p-0.5 rounded hover:bg-(--accent-a4)">
+              <Star
+                className={`size-3.5 ${
+                  pinned
+                    ? "fill-amber-400 text-amber-400"
+                    : "text-secondary-foreground/60 hover:text-foreground"
+                }`}
+              />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onShowDetails}
+            className="p-0.5 rounded hover:bg-(--accent-a4)">
+            <Info className="size-4" />
+          </button>
         </div>
+      </CardHeader>
+
+      <CardContent className="flex-grow flex flex-col space-y-1.5 text-xs flex-shrink-0">
+        {!privacyMode && (
+          <div data-section="tags" className="flex flex-wrap gap-1">
+            <Tag tags={tagList} priceNode={hasPriceTag ? node : undefined} />
+          </div>
+        )}
         <div className="border-t border-(--accent-4)/50 my-1"></div>
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between tabular-nums">
           <div className="flex items-center gap-1">
             <CpuIcon className="size-4 text-blue-600" />
             <span>{cpuUsage.toFixed(0)}%</span>
@@ -103,12 +163,13 @@ export const NodeCompact = ({ node, onShowDetails }: NodeCompactProps) => {
           </div>
           <div className="flex items-center gap-1">
             <ZapIcon className="size-4 text-yellow-600" />
-            <span>{load}</span>
+            <span>{load.split("|")[0].trim()}</span>
           </div>
         </div>
-        <div className="flex grid grid-cols-2">
+
+        <div className="grid grid-cols-2 tabular-nums">
           <div className="flex items-center col-span-1">
-            <GaugeIcon className="size-5 text-(--accent-11) mr-2" />
+            <GaugeIcon className="size-4 text-(--accent-11) mr-1.5 shrink-0" />
             <div>
               <div>
                 {t("node.uploadPrefix")}{" "}
@@ -125,7 +186,7 @@ export const NodeCompact = ({ node, onShowDetails }: NodeCompactProps) => {
             </div>
           </div>
           <div className="flex items-center col-span-1">
-            <ArrowUpDownIcon className="size-5 text-(--accent-11) mr-2" />
+            <ArrowUpDownIcon className="size-4 text-(--accent-11) mr-1.5 shrink-0" />
             <div>
               <div>
                 {t("node.uploadPrefix")}{" "}
@@ -142,7 +203,12 @@ export const NodeCompact = ({ node, onShowDetails }: NodeCompactProps) => {
             </div>
           </div>
         </div>
-        <div className="flex grid grid-cols-2 items-center">
+
+        <div data-section="ping">
+          <MiniPingStrip uuid={node.uuid} compact />
+        </div>
+
+        <div className="mt-auto pt-0.5 grid grid-cols-2 items-center">
           <span className="col-span-1 pr-2">
             {daysLeftStatus !== "none" ? (
               <DaysLeftBar
@@ -162,7 +228,7 @@ export const NodeCompact = ({ node, onShowDetails }: NodeCompactProps) => {
               </>
             )}
           </span>
-          <span className="col-span-1">
+          <span className="col-span-1 text-right">
             {isOnline && stats ? (
               <>
                 <span className="mr-1">{t("node.uptime")}</span>

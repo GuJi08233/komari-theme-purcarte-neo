@@ -4,19 +4,20 @@ import { cn } from "@/utils";
 import { useAppConfig } from "@/config";
 import { allColors } from "@/config/default";
 import type { ColorType } from "@/config/default";
+import type { NodeData } from "@/types/node";
 import Tips from "./tips";
+import { FinancePriceTag } from "@/components/neo/FinancePriceTag";
 
 interface TagProps extends React.HTMLAttributes<HTMLDivElement> {
   tags: string[];
+  priceNode?: NodeData;
 }
 
-// 解析带颜色的标签
 const parseTagWithColor = (tag: string) => {
   const colorMatch = tag.match(/<(\w+)>$/);
-  if (colorMatch && colorMatch) {
+  if (colorMatch) {
     const color = colorMatch[1].toLowerCase();
     const text = tag.replace(/<\w+>$/, "");
-    // 检查颜色是否在完整的颜色列表中
     if (allColors.includes(color as ColorType)) {
       return { text, color: color as ColorType };
     }
@@ -28,12 +29,14 @@ interface TagItemProps {
   tag: string;
   badgeColor: ColorType;
   enableTransparentTags: boolean;
+  priceNode?: NodeData;
 }
 
 const TagItem: React.FC<TagItemProps> = ({
   tag,
   badgeColor,
   enableTransparentTags,
+  priceNode,
 }) => {
   const [isOverflow, setIsOverflow] = useState(false);
   const tagRef = useRef<HTMLDivElement>(null);
@@ -52,7 +55,7 @@ const TagItem: React.FC<TagItemProps> = ({
       color={badgeColor}
       variant="surface"
       className="text-sm !block !flex-shrink overflow-hidden !text-ellipsis">
-      <label className="text-xs">{text}</label>
+      <label className="text-xs cursor-inherit">{text}</label>
     </Badge>
   ) : (
     <div
@@ -64,6 +67,10 @@ const TagItem: React.FC<TagItemProps> = ({
       {text}
     </div>
   );
+
+  if (priceNode) {
+    return <FinancePriceTag node={priceNode}>{tagContent}</FinancePriceTag>;
+  }
 
   if (isOverflow) {
     return (
@@ -77,7 +84,7 @@ const TagItem: React.FC<TagItemProps> = ({
 };
 
 const Tag = React.forwardRef<HTMLDivElement, TagProps>(
-  ({ className, tags, ...props }, ref) => {
+  ({ className, tags, priceNode, ...props }, ref) => {
     const { enableTransparentTags, tagDefaultColorList } = useAppConfig();
 
     const colorList = React.useMemo(() => {
@@ -96,10 +103,11 @@ const Tag = React.forwardRef<HTMLDivElement, TagProps>(
           const badgeColor = color || colorList[index % colorList.length];
           return (
             <TagItem
-              key={index}
+              key={`${index}-${tag}`}
               tag={tag}
               badgeColor={badgeColor}
               enableTransparentTags={enableTransparentTags}
+              priceNode={index === 0 ? priceNode : undefined}
             />
           );
         })}

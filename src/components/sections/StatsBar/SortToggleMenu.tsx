@@ -10,7 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ArrowDown, ArrowUp, ArrowDownUp } from "lucide-react";
 import { cn } from "@/utils";
-import type { StatsBarProps } from "./types";
+import type { SortKey, StatsBarProps } from "./types";
 import { useLocale } from "@/config/hooks";
 
 export const SortToggleMenu = memo(
@@ -21,13 +21,16 @@ export const SortToggleMenu = memo(
   }: Pick<StatsBarProps, "onSort" | "sortKey" | "sortDirection">) => {
     const { t } = useLocale();
     const sortOptions: {
-      key: "trafficUp" | "trafficDown" | "speedUp" | "speedDown";
+      key: Exclude<SortKey, null>;
       label: string;
     }[] = [
-      { key: "trafficUp", label: t("sort.trafficUp") },
-      { key: "trafficDown", label: t("sort.trafficDown") },
+      { key: "cpu", label: t("sort.cpu") },
+      { key: "mem", label: t("sort.mem") },
       { key: "speedUp", label: t("sort.speedUp") },
       { key: "speedDown", label: t("sort.speedDown") },
+      { key: "trafficUp", label: t("sort.trafficUp") },
+      { key: "trafficDown", label: t("sort.trafficDown") },
+      { key: "price", label: t("sort.price") },
     ];
 
     return (
@@ -46,7 +49,7 @@ export const SortToggleMenu = memo(
           {sortOptions.map(({ key, label }) => (
             <DropdownMenuItem
               key={key}
-              className="flex items-center justify-between cursor-pointer"
+              className="flex items-center justify-between gap-3 cursor-pointer"
               onSelect={() => onSort?.(key, "desc")}>
               <span
                 className={cn(sortKey === key && "text-primary font-semibold")}>

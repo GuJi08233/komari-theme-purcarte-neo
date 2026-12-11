@@ -1,10 +1,11 @@
-// API 服务 - 用于与 Komari 后端通信
+// API 服务 - 用于与 Komari 后端通信（支持 JSON-RPC2 + REST 自动降级）
 import type {
   NodeData,
   ApiResponse,
   PublicInfo,
   HistoryRecord,
   PingHistoryResponse,
+  PingTask,
   Me,
   NodeStats,
 } from "@/types/node";
@@ -23,7 +24,7 @@ class ApiService {
 
   private async rpcCall<T>(
     method: string,
-    params: any = {}
+    params: Record<string, unknown> = {}
   ): Promise<ApiResponse<T>> {
     try {
       const response = await fetch(`${this.baseUrl}/api/rpc2`, {
@@ -51,11 +52,11 @@ class ApiService {
       }
       return { status: "success", message: "", data: rpcResponse.result };
     } catch (error) {
-      console.error(`RPC call to '${method}' failed:`, error);
+      console.warn(`RPC call to '${method}' failed:`, error);
       return {
         status: "error",
         message: error instanceof Error ? error.message : "Unknown RPC error",
-        data: null as any,
+        data: null as unknown as T,
       };
     }
   }
@@ -69,7 +70,7 @@ class ApiService {
         return {
           status: "error",
           message: `HTTP error! status: ${response.status}`,
-          data: null as any,
+          data: null,
         };
       }
       const data = await response.json();
@@ -80,12 +81,12 @@ class ApiService {
         status: "error",
         message:
           error instanceof Error ? error.message : "Unknown network error",
-        data: null as any,
+        data: null,
       };
     }
   }
 
-  // 获取所有节点信息
+  // 获取所有节点信息（RPC 失败自动降级 REST）
   async getNodes(): Promise<NodeData[]> {
     if (this.useRpc) {
       const response = await this.rpcCall<{ [uuid: string]: NodeData }>(
@@ -94,11 +95,19 @@ class ApiService {
       if (response.status === "success" && response.data) {
         return Object.values(response.data);
       }
-      return [];
     }
     const response = await this.get<NodeData[]>("/api/nodes");
-    if ("status" in response && response.status === "success") {
-      return (response as ApiResponse<NodeData[]>).data;
+    if ("status" in response && response.status === "success" && Array.isArray(response.data)) {
+      return response.data;
+    }
+    return [];
+  }
+
+  // 获取公开 Ping 任务定义（用于排序/识别运营商）
+  async getPingTasks(): Promise<PingTask[]> {
+    const response = await this.get<PingTask[]>("/api/task/ping");
+    if (response.status === "success" && Array.isArray(response.data)) {
+      return response.data;
     }
     return [];
   }
@@ -110,7 +119,9 @@ class ApiService {
         "common:getNodeRecentStatus",
         { uuid }
       );
-      return response.status === "success" ? response.data.records : [];
+      if (response.status === "success" && Array.isArray(response.data?.records)) {
+        return response.data.records;
+      }
     }
     const response = await this.get<NodeStats[]>(`/api/recent/${uuid}`);
     if (response.status === "success" && Array.isArray(response.data)) {
@@ -121,7 +132,7 @@ class ApiService {
     return [];
   }
 
-  // 获取负载历史记录
+  // 获取负载历史记录（RPC 失败自动降级 REST）
   async getLoadHistory(
     uuid: string,
     hours: number = 24
@@ -133,24 +144,25 @@ class ApiService {
         type: "load",
       });
       if (response.status === "success" && response.data) {
-        if (response.data.records[uuid]) {
+        if (response.data.records?.[uuid]) {
           return {
-            count: response.data.count,
+            count: response.data.count ?? response.data.records[uuid].length,
             records: response.data.records[uuid],
           };
         }
-        return response.data;
+        if (Array.isArray(response.data.records)) {
+          return response.data;
+        }
       }
-      return null;
     }
     const response = await this.get<{
       count: number;
       records: HistoryRecord[];
-    }>(`/api/records/load?uuid=${uuid}&hours=${hours}`);
+    }>(`/api/records/load?uuid=${encodeURIComponent(uuid)}&hours=${hours}`);
     return response.status === "success" ? response.data : null;
   }
 
-  // 获取 Ping 历史记录
+  // 获取 Ping 历史记录（RPC 失败自动降级 REST）
   async getPingHistory(
     uuid: string,
     hours: number = 24
@@ -162,19 +174,24 @@ class ApiService {
         type: "ping",
       });
       if (response.status === "success" && response.data) {
-        if (response.data[uuid]) {
+        if (Array.isArray(response.data[uuid])) {
           return {
             count: response.data[uuid].length,
             records: response.data[uuid],
-            tasks: response.data.tasks,
+            tasks: response.data.tasks || [],
           };
         }
-        return response.data;
+        if (Array.isArray(response.data.records)) {
+          return {
+            count: response.data.count ?? response.data.records.length,
+            records: response.data.records,
+            tasks: response.data.tasks || [],
+          };
+        }
       }
-      return null;
     }
     const response = await this.get<PingHistoryResponse>(
-      `/api/records/ping?uuid=${uuid}&hours=${hours}`
+      `/api/records/ping?uuid=${encodeURIComponent(uuid)}&hours=${hours}`
     );
     return response.status === "success" ? response.data : null;
   }
@@ -183,7 +200,9 @@ class ApiService {
   async getPublicSettings(): Promise<PublicInfo | null> {
     if (this.useRpc) {
       const response = await this.rpcCall<PublicInfo>("common:getPublicInfo");
-      return response.status === "success" ? response.data : null;
+      if (response.status === "success" && response.data) {
+        return response.data;
+      }
     }
     const response = await this.get<PublicInfo>("/api/public");
     return response.status === "success" ? response.data : null;
@@ -202,7 +221,7 @@ class ApiService {
     const response = await this.get<{ version: string; hash: string }>(
       "/api/version"
     );
-    return response.status === "success"
+    return response.status === "success" && response.data
       ? response.data
       : { version: "unknown", hash: "unknown" };
   }
@@ -227,28 +246,25 @@ class ApiService {
     status: SiteStatus;
     publicInfo: PublicInfo | null;
   }> {
-    const publicInfoResponse = await this.getPublicSettings();
-    const meResponse = await this.getUserInfo();
+    const [publicInfoResponse, meResponse] = await Promise.all([
+      this.getPublicSettings(),
+      this.getUserInfo(),
+    ]);
     const isLoggedIn = meResponse?.logged_in || false;
 
     if (publicInfoResponse) {
       if (publicInfoResponse.private_site) {
-        if (isLoggedIn) {
-          return {
-            status: "private-authenticated",
-            publicInfo: publicInfoResponse,
-          };
-        }
         return {
-          status: "private-unauthenticated",
+          status: isLoggedIn
+            ? "private-authenticated"
+            : "private-unauthenticated",
           publicInfo: publicInfoResponse,
         };
-      } else {
-        if (isLoggedIn) {
-          return { status: "authenticated", publicInfo: publicInfoResponse };
-        }
-        return { status: "public", publicInfo: publicInfoResponse };
       }
+      return {
+        status: isLoggedIn ? "authenticated" : "public",
+        publicInfo: publicInfoResponse,
+      };
     }
     return { status: "private-unauthenticated", publicInfo: null };
   }
@@ -259,7 +275,7 @@ class ApiService {
   ): Promise<ApiResponse<any>> {
     try {
       const response = await fetch(
-        `${this.baseUrl}/api/admin/theme/settings?theme=${theme}`,
+        `${this.baseUrl}/api/admin/theme/settings?theme=${encodeURIComponent(theme)}`,
         {
           method: "POST",
           headers: {
@@ -283,26 +299,47 @@ class ApiService {
   }
 }
 
-// 创建 API 服务实例
 export const apiService = new ApiService();
 
-// WebSocket 连接管理
+// WebSocket 连接管理（指数退避重连 + 标签页不可见时暂停拉取 + RPC WS 失败自动降级）
 export class WebSocketService {
   private ws: WebSocket | null = null;
   private reconnectAttempts = 0;
-  private maxReconnectAttempts = 5;
-  private reconnectInterval = 5000;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners: Set<(data: any) => void> = new Set();
   private url: string;
   private statusInterval: ReturnType<typeof setInterval> | null = null;
   private rpcCallId = 1;
+  private manualDisconnect = false;
+  private visibilityBound = false;
   public useRpc = false;
 
   constructor(url: string = "") {
     this.url = url;
   }
 
+  private handleVisibilityChange = () => {
+    if (document.hidden) {
+      this.stopStatusUpdates();
+    } else if (!this.manualDisconnect) {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.sendUpdateRequest();
+        this.startStatusUpdates();
+      } else {
+        this.connect();
+      }
+    }
+  };
+
+  private bindVisibility() {
+    if (this.visibilityBound || typeof document === "undefined") return;
+    document.addEventListener("visibilitychange", this.handleVisibilityChange);
+    this.visibilityBound = true;
+  }
+
   connect() {
+    this.manualDisconnect = false;
+    this.bindVisibility();
     if (this.ws && this.ws.readyState < 2) {
       return;
     }
@@ -318,10 +355,11 @@ export class WebSocketService {
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
-        console.log(`WebSocket connected to ${endpoint}`);
         this.reconnectAttempts = 0;
-        this.sendUpdateRequest();
-        this.startStatusUpdates();
+        if (!document.hidden) {
+          this.sendUpdateRequest();
+          this.startStatusUpdates();
+        }
       };
 
       this.ws.onmessage = (event) => {
@@ -331,24 +369,22 @@ export class WebSocketService {
             if (data.result) {
               this.listeners.forEach((listener) => listener(data.result));
             }
-          } else {
-            if (data.status === "success" && data.data) {
-              const oldData = data.data as {
-                online: string[];
-                data: { [uuid: string]: NodeStats };
-              };
-              if (oldData.online && oldData.data) {
-                const convertedData: RpcNodeStatusMap = {};
-                for (const uuid in oldData.data) {
-                  const isOnline = oldData.online.includes(uuid);
-                  convertedData[uuid] = convertNodeStatsToRpcNodeStatus(
-                    oldData.data[uuid],
-                    uuid,
-                    isOnline
-                  );
-                }
-                this.listeners.forEach((listener) => listener(convertedData));
+          } else if (data.status === "success" && data.data) {
+            const oldData = data.data as {
+              online: string[];
+              data: { [uuid: string]: NodeStats };
+            };
+            if (oldData.online && oldData.data) {
+              const convertedData: RpcNodeStatusMap = {};
+              for (const uuid in oldData.data) {
+                const isOnline = oldData.online.includes(uuid);
+                convertedData[uuid] = convertNodeStatsToRpcNodeStatus(
+                  oldData.data[uuid],
+                  uuid,
+                  isOnline
+                );
               }
+              this.listeners.forEach((listener) => listener(convertedData));
             }
           }
         } catch (error) {
@@ -357,13 +393,19 @@ export class WebSocketService {
       };
 
       this.ws.onclose = () => {
-        console.log("WebSocket disconnected");
         this.stopStatusUpdates();
-        this.reconnect();
+        if (!this.manualDisconnect) {
+          // 如果 RPC WS 连续失败 2 次，自动降级为传统 /api/clients WS
+          if (this.useRpc && this.reconnectAttempts >= 2) {
+            this.useRpc = false;
+            this.reconnectAttempts = 0;
+          }
+          this.reconnect();
+        }
       };
 
       this.ws.onerror = (error) => {
-        console.error("WebSocket error:", error);
+        console.warn("WebSocket error:", error);
       };
     } catch (error) {
       console.error("Failed to connect WebSocket:", error);
@@ -372,20 +414,29 @@ export class WebSocketService {
   }
 
   private reconnect() {
-    if (this.reconnectAttempts < this.maxReconnectAttempts) {
-      this.reconnectAttempts++;
-      console.log(
-        `Attempting to reconnect... (${this.reconnectAttempts}/${this.maxReconnectAttempts})`
-      );
-      setTimeout(() => this.connect(), this.reconnectInterval);
-    } else {
-      console.error("Max reconnection attempts reached");
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
     }
+    this.reconnectAttempts++;
+    const delay = Math.min(30000, 1500 * Math.pow(1.6, Math.min(this.reconnectAttempts - 1, 6)));
+    this.reconnectTimer = setTimeout(() => {
+      if (!this.manualDisconnect) {
+        this.connect();
+      }
+    }, delay);
   }
 
   private send(data: string) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(data);
+    }
+  }
+
+  public requestImmediateUpdate() {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.sendUpdateRequest();
+    } else if (!this.manualDisconnect) {
+      this.connect();
     }
   }
 
@@ -408,11 +459,16 @@ export class WebSocketService {
   }
 
   disconnect() {
+    this.manualDisconnect = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.ws) {
       this.ws.close();
       this.ws = null;
-      this.stopStatusUpdates();
     }
+    this.stopStatusUpdates();
   }
 
   private startStatusUpdates() {
@@ -420,7 +476,9 @@ export class WebSocketService {
       clearInterval(this.statusInterval);
     }
     this.statusInterval = setInterval(() => {
-      this.sendUpdateRequest();
+      if (!document.hidden) {
+        this.sendUpdateRequest();
+      }
     }, 2000);
   }
 
@@ -432,7 +490,6 @@ export class WebSocketService {
   }
 }
 
-// 延迟 WebSocket 服务实例的创建
 let wsServiceInstance: WebSocketService | null = null;
 
 export function getWsService(): WebSocketService {

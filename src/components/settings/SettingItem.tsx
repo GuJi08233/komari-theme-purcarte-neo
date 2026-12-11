@@ -61,6 +61,16 @@ const SettingItem = ({
             onBlur={handleBlur}
           />
         );
+      case "richtext":
+        return (
+          <textarea
+            rows={5}
+            className="w-full rounded-md border border-(--accent-4)/50 bg-transparent px-3 py-2 text-sm theme-card-style focus:outline-none focus:ring-2 focus:ring-(--accent-8)"
+            value={(localValue as string) || ""}
+            onChange={(e) => setLocalValue(e.target.value)}
+            onBlur={handleBlur}
+          />
+        );
       case "switch":
         return (
           <Switch

@@ -7,11 +7,28 @@ import { useLiveData } from "@/contexts/LiveDataContext";
 import type { NodeDataContextType } from "@/contexts/NodeDataContext";
 import type { LiveDataContextType } from "@/contexts/LiveDataContext";
 import { useLocale, useAppConfig } from "@/config/hooks";
+import { useTheme } from "@/hooks/useTheme";
+import { useFinance } from "@/contexts/FinanceContext";
+import {
+  DEFAULT_ADVANCED_FILTER,
+  matchesAdvancedFilter,
+  matchesTextQuery,
+  type AdvancedFilterState,
+} from "@/types/searchFilter";
+import {
+  computeDaysLeft,
+  computeNodeTrafficPercentage,
+  evaluateNodeAlert,
+} from "@/utils/alertHelper";
+import { calcFleetFinance, calcNodeFinance } from "@/utils/financeUtils";
+import type { SortKey } from "@/components/sections/StatsBar/types";
 
-type SortKey = "trafficUp" | "trafficDown" | "speedUp" | "speedDown" | null;
 type SortOrder = "asc" | "desc";
 
-export const useNodeListCommons = (searchTerm: string) => {
+export const useNodeListCommons = (
+  searchTerm: string,
+  advancedFilter: AdvancedFilterState = DEFAULT_ADVANCED_FILTER
+) => {
   const {
     nodes: staticNodes,
     loading,
@@ -19,16 +36,34 @@ export const useNodeListCommons = (searchTerm: string) => {
   } = useNodeData() as NodeDataContextType;
   const { liveData } = useLiveData() as LiveDataContextType;
   const { t } = useLocale();
-  const { isOfflineNodesBehind, defaultSelectedGroup } = useAppConfig();
+  const {
+    isOfflineNodesBehind,
+    defaultSelectedGroup,
+    enablePinNodes,
+    alertWarnThreshold,
+    alertExpiryDays,
+    freeTag,
+  } = useAppConfig();
+  const { pinnedUuids } = useTheme();
+  const { currency, excludeFree, ratesToCny } = useFinance();
+
   const [selectedGroup, setSelectedGroup] = useState(
     defaultSelectedGroup || t("group.all")
   );
   const [sortKey, setSortKey] = useState<SortKey>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
 
-  const handleSort = (key: SortKey) => {
-    if (sortKey === key) {
-      setSortOrder(sortOrder === "asc" ? "desc" : "asc");
+  const handleSort = (key: SortKey, explicitDirection?: SortOrder) => {
+    if (key === null) {
+      setSortKey(null);
+      setSortOrder("desc");
+      return;
+    }
+    if (explicitDirection && sortKey !== key) {
+      setSortKey(key);
+      setSortOrder(explicitDirection);
+    } else if (sortKey === key) {
+      setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"));
     } else {
       setSortKey(key);
       setSortOrder("desc");
@@ -41,7 +76,7 @@ export const useNodeListCommons = (searchTerm: string) => {
       const stats = liveData ? liveData[node.uuid] : undefined;
       return {
         ...node,
-        stats: stats,
+        stats,
       };
     });
   }, [staticNodes, liveData]);
@@ -51,18 +86,60 @@ export const useNodeListCommons = (searchTerm: string) => {
     [getGroups, t]
   );
 
-  const filteredNodes = useMemo(() => {
-    let nodes = combinedNodes
+  // 全局告警列表（用于顶栏 "N 台需关注" 胶囊）
+  const globalAlertUuids = useMemo(() => {
+    return combinedNodes
       .filter(
-        (node: NodeData & { stats?: any }) =>
-          selectedGroup === t("group.all") || node.group === selectedGroup
+        (node) =>
+          evaluateNodeAlert(
+            node,
+            node.stats,
+            alertWarnThreshold,
+            alertExpiryDays
+          ).severity > 0
       )
-      .filter((node: NodeData) =>
-        node.name.toLowerCase().includes(searchTerm.toLowerCase())
+      .map((n) => n.uuid);
+  }, [combinedNodes, alertWarnThreshold, alertExpiryDays]);
+
+  const filteredNodes = useMemo(() => {
+    const filterCtx = {
+      pinnedUuids,
+      warnThreshold: alertWarnThreshold,
+      expiryDays: alertExpiryDays,
+      freeTag,
+      ratesToCny,
+    };
+
+    const nodes = combinedNodes
+      .filter((node) => {
+        if (selectedGroup === t("group.all")) return true;
+        const nodeGroups = (node.group || "")
+          .split(";")
+          .map((g) => g.trim())
+          .filter(Boolean);
+        return nodeGroups.includes(selectedGroup);
+      })
+      .filter((node) => matchesTextQuery(node, searchTerm))
+      .filter((node) =>
+        matchesAdvancedFilter(node, node.stats, advancedFilter, filterCtx)
       );
 
-    if (isOfflineNodesBehind || sortKey) {
+    const hasPins = enablePinNodes && pinnedUuids.length > 0;
+    if (hasPins || isOfflineNodesBehind || sortKey) {
       nodes.sort((a, b) => {
+        // 1. 置顶节点始终最优先
+        if (hasPins) {
+          const aPinIdx = pinnedUuids.indexOf(a.uuid);
+          const bPinIdx = pinnedUuids.indexOf(b.uuid);
+          const aPinned = aPinIdx !== -1;
+          const bPinned = bPinIdx !== -1;
+          if (aPinned !== bPinned) return aPinned ? -1 : 1;
+          if (aPinned && bPinned && aPinIdx !== bPinIdx) {
+            return aPinIdx - bPinIdx;
+          }
+        }
+
+        // 2. 离线节点置后
         if (isOfflineNodesBehind) {
           const aOnline = a.stats?.online || false;
           const bOnline = b.stats?.online || false;
@@ -71,26 +148,40 @@ export const useNodeListCommons = (searchTerm: string) => {
           }
         }
 
+        // 3. 指标排序
         if (sortKey) {
-          const sortMap: { [key in SortKey & string]: keyof RpcNodeStatus } = {
-            trafficUp: "net_total_up",
-            trafficDown: "net_total_down",
-            speedUp: "net_out",
-            speedDown: "net_in",
+          const getSortValue = (n: NodeData & { stats?: RpcNodeStatus }) => {
+            switch (sortKey) {
+              case "trafficUp":
+                return Number(n.stats?.net_total_up || 0);
+              case "trafficDown":
+                return Number(n.stats?.net_total_down || 0);
+              case "speedUp":
+                return Number(n.stats?.net_out || 0);
+              case "speedDown":
+                return Number(n.stats?.net_in || 0);
+              case "cpu":
+                return n.stats?.online ? Number(n.stats.cpu || 0) : -1;
+              case "mem":
+                return n.stats?.online && n.mem_total > 0
+                  ? (n.stats.ram / n.mem_total) * 100
+                  : -1;
+              case "price":
+                return calcNodeFinance(n, currency, ratesToCny, freeTag)
+                  .cyclePriceConverted;
+              default:
+                return 0;
+            }
           };
-          const statsKey = sortMap[sortKey];
 
-          const aValue = Number(a.stats?.[statsKey] || 0);
-          const bValue = Number(b.stats?.[statsKey] || 0);
-
-          if (sortOrder === "asc") {
-            return aValue - bValue;
-          } else {
-            return bValue - aValue;
+          const aValue = getSortValue(a);
+          const bValue = getSortValue(b);
+          if (aValue !== bValue) {
+            return sortOrder === "asc" ? aValue - bValue : bValue - aValue;
           }
         }
 
-        return 0;
+        return a.weight - b.weight;
       });
     }
 
@@ -99,13 +190,36 @@ export const useNodeListCommons = (searchTerm: string) => {
     combinedNodes,
     selectedGroup,
     searchTerm,
+    advancedFilter,
     sortKey,
     sortOrder,
     t,
     isOfflineNodesBehind,
+    enablePinNodes,
+    pinnedUuids,
+    alertWarnThreshold,
+    alertExpiryDays,
+    freeTag,
+    currency,
+    ratesToCny,
   ]);
 
   const stats = useMemo(() => {
+    const fleetFin = calcFleetFinance(
+      filteredNodes,
+      currency,
+      ratesToCny,
+      excludeFree,
+      freeTag
+    );
+    const alertUuids = filteredNodes
+      .filter(
+        (n) =>
+          evaluateNodeAlert(n, n.stats, alertWarnThreshold, alertExpiryDays)
+            .severity > 0
+      )
+      .map((n) => n.uuid);
+
     return {
       onlineCount: filteredNodes.filter((n) => n.stats?.online).length,
       totalCount: filteredNodes.length,
@@ -126,14 +240,30 @@ export const useNodeListCommons = (searchTerm: string) => {
         (acc, node) => acc + (node.stats?.net_in || 0),
         0
       ),
+      totalValue: fleetFin.totalValue,
+      remainingValue: fleetFin.remainingValue,
+      monthlyExpense: fleetFin.monthlyExpense,
+      financeCurrency: currency,
+      alertCount: alertUuids.length,
+      alertUuids,
     };
-  }, [filteredNodes]);
+  }, [
+    filteredNodes,
+    currency,
+    ratesToCny,
+    excludeFree,
+    freeTag,
+    alertWarnThreshold,
+    alertExpiryDays,
+  ]);
 
   return {
     loading,
     groups,
+    combinedNodes,
     filteredNodes,
     stats,
+    globalAlertUuids,
     selectedGroup,
     setSelectedGroup,
     handleSort,
@@ -142,9 +272,10 @@ export const useNodeListCommons = (searchTerm: string) => {
   };
 };
 
-export const useNodeCommons = (node: NodeData & { stats?: any }) => {
+export const useNodeCommons = (node: NodeData & { stats?: RpcNodeStatus }) => {
   const { stats } = node;
   const { t } = useLocale();
+  const { alertWarnThreshold, alertExpiryDays } = useAppConfig();
   const isOnline = stats ? stats.online : false;
   const price = formatPrice(node.price, node.currency, node.billing_cycle);
 
@@ -169,23 +300,10 @@ export const useNodeCommons = (node: NodeData & { stats?: any }) => {
         )} | ${stats.load15.toFixed(2)}`
       : t("node.notAvailable");
 
-  const daysLeft =
-    node.expired_at && new Date(node.expired_at).getTime() > 0
-      ? Math.ceil(
-          (new Date(node.expired_at).getTime() - new Date().getTime()) /
-            (1000 * 60 * 60 * 24)
-        )
-      : null;
+  const daysLeft = computeDaysLeft(node);
 
-  // 到期进度条状态:
-  // - none: 未设置到期时间(expired_at 为空或无效),不渲染进度条
-  // - expired: 已过期(daysLeft < 0)
-  // - longTerm: 长期(daysLeft > 36500)
-  // - normal: 正常计费周期内
   type DaysLeftStatus = "none" | "expired" | "longTerm" | "normal";
   let daysLeftStatus: DaysLeftStatus = "none";
-  // 剩余比例(0~100):满额度 = 一个计费周期(node.billing_cycle 天)。
-  // 所有卡片的进度条外框等宽,仅此填充比例不同。
   let daysLeftPercentage = 0;
   let daysLeftText: string | null = null;
 
@@ -201,8 +319,6 @@ export const useNodeCommons = (node: NodeData & { stats?: any }) => {
     } else {
       daysLeftStatus = "normal";
       daysLeftText = t("node.daysLeft", { daysLeft: daysLeft });
-      // billing_cycle 单位为天;若缺失或 <=0(终身/未设置周期),
-      // 回退到 30 天为基准,避免除零并给出合理的相对刻度。
       const cycle =
         node.billing_cycle && node.billing_cycle > 0 ? node.billing_cycle : 30;
       daysLeftPercentage = Math.max(0, Math.min(100, (daysLeft / cycle) * 100));
@@ -220,6 +336,7 @@ export const useNodeCommons = (node: NodeData & { stats?: any }) => {
         })
       : t("node.notSet");
 
+  const hasPriceTag = Boolean(price);
   const tagList = [
     ...(price ? [price] : []),
     ...(typeof node.tags === "string"
@@ -230,36 +347,21 @@ export const useNodeCommons = (node: NodeData & { stats?: any }) => {
       : []),
   ];
 
-  // 计算流量使用百分比
-  const trafficPercentage = useMemo(() => {
-    if (!node.traffic_limit || !stats || !isOnline) return 0;
+  const trafficPercentage = useMemo(
+    () => computeNodeTrafficPercentage(node, stats),
+    [node, stats]
+  );
 
-    // 根据流量限制类型确定使用的流量值
-    let usedTraffic = 0;
-    switch (node.traffic_limit_type) {
-      case "up":
-        usedTraffic = stats.net_total_up;
-        break;
-      case "down":
-        usedTraffic = stats.net_total_down;
-        break;
-      case "sum":
-        usedTraffic = stats.net_total_up + stats.net_total_down;
-        break;
-      case "min":
-        usedTraffic = Math.min(stats.net_total_up, stats.net_total_down);
-        break;
-      default: // max 或者未设置
-        usedTraffic = Math.max(stats.net_total_up, stats.net_total_down);
-        break;
-    }
-
-    return (usedTraffic / node.traffic_limit) * 100;
-  }, [node.traffic_limit, node.traffic_limit_type, stats, isOnline]);
+  const alertInfo = useMemo(
+    () =>
+      evaluateNodeAlert(node, stats, alertWarnThreshold, alertExpiryDays),
+    [node, stats, alertWarnThreshold, alertExpiryDays]
+  );
 
   return {
     stats,
     isOnline,
+    hasPriceTag,
     tagList,
     cpuUsage,
     memUsage,
@@ -271,5 +373,6 @@ export const useNodeCommons = (node: NodeData & { stats?: any }) => {
     daysLeftStatus,
     daysLeftPercentage,
     daysLeftText,
+    alertInfo,
   };
 };

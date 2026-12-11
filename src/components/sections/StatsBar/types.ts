@@ -4,6 +4,8 @@ export type DisplayOptions = {
   regionOverview: boolean;
   trafficOverview: boolean;
   networkSpeed: boolean;
+  assetValue: boolean;
+  monthlyExpense: boolean;
 };
 
 export type StatsSnapshot = {
@@ -14,6 +16,12 @@ export type StatsSnapshot = {
   totalTrafficDown: number;
   currentSpeedUp: number;
   currentSpeedDown: number;
+  totalValue?: number;
+  remainingValue?: number;
+  monthlyExpense?: number;
+  financeCurrency?: string;
+  alertCount?: number;
+  alertUuids?: string[];
 };
 
 export type SortKey =
@@ -21,6 +29,9 @@ export type SortKey =
   | "trafficDown"
   | "speedUp"
   | "speedDown"
+  | "cpu"
+  | "mem"
+  | "price"
   | null;
 
 export interface StatsBarProps {
