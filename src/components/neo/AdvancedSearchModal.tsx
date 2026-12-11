@@ -45,7 +45,7 @@ export function AdvancedSearchModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[85] flex items-center justify-center bg-black/45 p-3 sm:p-5"
+      className="fixed inset-0 z-[85] flex items-center justify-center bg-black/45 p-3 sm:p-5 text-sm"
       onClick={onClose}>
       <div
         className="purcarte-blur theme-card-style w-full max-w-xl max-h-[88vh] overflow-y-auto p-4 sm:p-5 shadow-2xl fade-in text-foreground space-y-4"

@@ -72,7 +72,7 @@ export function FinanceWidget() {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 p-3 sm:p-6"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 p-3 sm:p-6 text-sm"
       onClick={() => setIsFinanceOpen(false)}>
       <div
         className="purcarte-blur theme-card-style w-full max-w-3xl max-h-[85vh] flex flex-col p-4 sm:p-5 shadow-2xl fade-in text-foreground"

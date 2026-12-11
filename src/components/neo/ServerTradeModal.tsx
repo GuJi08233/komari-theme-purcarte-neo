@@ -140,7 +140,7 @@ export function ServerTradeModal() {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/50 p-3 sm:p-5"
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/50 p-3 sm:p-5 text-sm"
       onClick={closeTradeModal}>
       <div
         className="purcarte-blur theme-card-style w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-5 shadow-2xl fade-in text-foreground"

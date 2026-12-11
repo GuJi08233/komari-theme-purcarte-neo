@@ -82,7 +82,7 @@ export function AnnouncementModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[92] flex items-center justify-center bg-black/45 p-3 sm:p-5"
+      className="fixed inset-0 z-[92] flex items-center justify-center bg-black/45 p-3 sm:p-5 text-sm"
       onClick={close}>
       <div
         className="purcarte-blur theme-card-style w-full max-w-lg max-h-[82vh] flex flex-col p-4 sm:p-5 shadow-2xl fade-in text-foreground"
