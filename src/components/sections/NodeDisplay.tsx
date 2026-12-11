@@ -8,6 +8,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useRowHeightAlignment } from "@/hooks/useRowHeightAlignment";
 import { getDisplayNodeName } from "@/utils/privacyHelper";
 import { getPortalContainer } from "@/utils/portal";
+import { usePingSummary } from "@/contexts/PingSummaryContext";
 import Instance from "@/pages/instance/Instance";
 import PingChart from "@/pages/instance/PingChart";
 import { X } from "lucide-react";
@@ -110,7 +111,8 @@ export const NodeDisplayContainer = ({
     null
   );
   const gridRef = useRef<HTMLDivElement | null>(null);
-  const depsKey = nodes.map((n) => n.uuid).join(",");
+  const { summaries } = usePingSummary();
+  const depsKey = `${nodes.map((n) => n.uuid).join(",")}|${Object.keys(summaries).length}`;
 
   useRowHeightAlignment(gridRef, ["tags", "ping"], depsKey);
 

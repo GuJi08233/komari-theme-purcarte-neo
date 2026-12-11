@@ -1,9 +1,11 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   usePingSummary,
   type BucketStatus,
 } from "@/contexts/PingSummaryContext";
 import { useAppConfig } from "@/config";
+import { getPortalContainer } from "@/utils/portal";
 
 interface MiniPingStripProps {
   uuid: string;
@@ -23,15 +25,68 @@ function formatBucketTime(ts: number): string {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-export const MiniPingStrip = memo(({ uuid, compact = false }: MiniPingStripProps) => {
+export const MiniPingStrip = memo(({ uuid }: MiniPingStripProps) => {
   const { enableCardPingStrip } = useAppConfig();
   const { summaries } = usePingSummary();
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
+  const [tipPos, setTipPos] = useState<{ top: number; left: number; placeAbove: boolean } | null>(
+    null
+  );
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (activeIdx === null) return;
+    const hide = () => setActiveIdx(null);
+    window.addEventListener("scroll", hide, true);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+    };
+  }, [activeIdx]);
+
+  useEffect(() => {
+    return () => {
+      if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
+    };
+  }, []);
 
   if (!enableCardPingStrip) return null;
 
   const summary = summaries[uuid];
   if (!summary || summary.lanes.length === 0) return null;
+
+  const updateTooltipPos = (clientX?: number) => {
+    const rect = stripRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const tipHalfW = 125;
+    const rawCenterX =
+      typeof clientX === "number" ? clientX : rect.left + rect.width / 2;
+    const left = Math.max(
+      tipHalfW + 8,
+      Math.min(window.innerWidth - tipHalfW - 8, rawCenterX)
+    );
+    const placeAbove = rect.top > 96;
+    const top = placeAbove ? rect.top - 8 : rect.bottom + 8;
+    setTipPos({ top, left, placeAbove });
+  };
+
+  const handleSegmentEnter = (
+    idx: number,
+    e: React.MouseEvent<HTMLSpanElement>
+  ) => {
+    setActiveIdx(idx);
+    updateTooltipPos(e.clientX);
+  };
+
+  const handleSegmentTouch = (
+    idx: number,
+    e: React.TouchEvent<HTMLSpanElement>
+  ) => {
+    if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
+    setActiveIdx(idx);
+    updateTooltipPos(e.touches[0]?.clientX);
+    touchTimerRef.current = setTimeout(() => setActiveIdx(null), 1600);
+  };
 
   const activeBucketTime =
     activeIdx !== null && summary.lanes[0]?.buckets[activeIdx]
@@ -42,6 +97,7 @@ export const MiniPingStrip = memo(({ uuid, compact = false }: MiniPingStripProps
 
   return (
     <div
+      ref={stripRef}
       className="relative select-none pt-1"
       onMouseLeave={() => setActiveIdx(null)}
       onClick={(e) => e.stopPropagation()}>
@@ -70,8 +126,9 @@ export const MiniPingStrip = memo(({ uuid, compact = false }: MiniPingStripProps
                   return (
                     <span
                       key={idx}
-                      onMouseEnter={() => setActiveIdx(idx)}
-                      onTouchStart={() => setActiveIdx(idx)}
+                      onMouseEnter={(e) => handleSegmentEnter(idx, e)}
+                      onMouseMove={(e) => updateTooltipPos(e.clientX)}
+                      onTouchStart={(e) => handleSegmentTouch(idx, e)}
                       className={`flex-1 h-full rounded-[2px] transition-all duration-100 cursor-crosshair ${
                         STATUS_COLOR[bucket.status]
                       } ${isFocused ? "scale-y-125 ring-1 ring-foreground/60 z-10" : ""} ${
@@ -89,39 +146,53 @@ export const MiniPingStrip = memo(({ uuid, compact = false }: MiniPingStripProps
         })}
       </div>
 
-      {/* 悬停同步十字准星悬浮详情条 */}
-      {activeIdx !== null && activeBucketTime && !compact && (
-        <div className="mt-1.5 px-2 py-1 rounded-md bg-background/80 dark:bg-background/70 border border-(--accent-4)/50 text-[11px] flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 tabular-nums">
-          <span className="text-secondary-foreground font-medium">
-            {activeBucketTime}
-          </span>
-          <div className="flex items-center gap-2 flex-wrap">
-            {summary.lanes.map((lane) => {
-              const b = lane.buckets[activeIdx];
-              if (!b || b.status === "empty") {
+      {/* 浮动 Portal 十字准星对比浮层：完全脱离文档流，绝不撑高卡片或留下空白 */}
+      {activeIdx !== null &&
+        activeBucketTime &&
+        tipPos &&
+        createPortal(
+          <div
+            style={{
+              top: tipPos.top,
+              left: tipPos.left,
+              transform: tipPos.placeAbove
+                ? "translate(-50%, -100%)"
+                : "translate(-50%, 0)",
+            }}
+            className="fixed z-[88] pointer-events-none purcarte-blur theme-card-style px-2.5 py-1.5 shadow-lg text-xs text-foreground whitespace-nowrap tabular-nums">
+            <div className="text-[11px] font-semibold text-secondary-foreground mb-1">
+              {activeBucketTime}
+            </div>
+            <div className="flex items-center gap-2.5">
+              {summary.lanes.map((lane) => {
+                const b = lane.buckets[activeIdx];
+                if (!b || b.status === "empty") {
+                  return (
+                    <span key={lane.taskId} className="text-secondary-foreground">
+                      {lane.shortLabel} --
+                    </span>
+                  );
+                }
                 return (
-                  <span key={lane.taskId} className="text-secondary-foreground">
-                    {lane.shortLabel} --
+                  <span key={lane.taskId} className="inline-flex items-center gap-0.5">
+                    <span className="text-secondary-foreground font-medium">
+                      {lane.shortLabel}
+                    </span>
+                    <span className="font-semibold">
+                      {b.avgMs !== null ? `${Math.round(b.avgMs)}ms` : "丢"}
+                    </span>
+                    {b.lossPct > 0 && (
+                      <span className="text-rose-500 font-medium">
+                        ({b.lossPct.toFixed(0)}%)
+                      </span>
+                    )}
                   </span>
                 );
-              }
-              return (
-                <span key={lane.taskId} className="text-foreground">
-                  <span className="text-secondary-foreground mr-0.5">
-                    {lane.shortLabel}
-                  </span>
-                  {b.avgMs !== null ? `${Math.round(b.avgMs)}ms` : "丢"}
-                  {b.lossPct > 0 && (
-                    <span className="text-rose-500 ml-0.5">
-                      ({b.lossPct.toFixed(0)}%)
-                    </span>
-                  )}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      )}
+              })}
+            </div>
+          </div>,
+          getPortalContainer()
+        )}
     </div>
   );
 });
