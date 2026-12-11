@@ -14,6 +14,7 @@ import {
 } from "@/utils/financeUtils";
 import { formatBytes, formatPrice, formatTrafficLimit } from "@/utils";
 import { getDisplayNodeName } from "@/utils/privacyHelper";
+import { getPortalContainer } from "@/utils/portal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import Flag from "@/components/sections/Flag";
@@ -325,6 +326,6 @@ export function ServerTradeModal() {
         </div>
       </div>
     </div>,
-    document.body
+    getPortalContainer()
   );
 }

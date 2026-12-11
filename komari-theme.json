@@ -2,7 +2,7 @@
     "name": "Komari Theme PurCarte Neo",
     "short": "PurCarte-Neo",
     "description": "基于 PurCarte 增强改造的磨砂玻璃 Komari 主题：集成卡片三网 Ping 迷你条、异常跳转、置顶、隐私模式、资产统计/剩余价值计算器、全局 Ping 总览与增强筛选",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "author": "GuJi08233 (based on Montia37/komari-theme-purcarte)",
     "url": "https://github.com/GuJi08233/komari-theme-purcarte-neo",
     "preview": "preview.png",

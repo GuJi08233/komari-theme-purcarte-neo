@@ -5,6 +5,7 @@ import type { NodeData } from "@/types/node";
 import { useAppConfig } from "@/config";
 import { useFinance } from "@/contexts/FinanceContext";
 import { calcNodeFinance, formatMoney } from "@/utils/financeUtils";
+import { getPortalContainer } from "@/utils/portal";
 import { Button } from "@/components/ui/button";
 
 interface FinancePriceTagProps {
@@ -159,7 +160,7 @@ export function FinancePriceTag({ node, children }: FinancePriceTagProps) {
               打开交易计算器
             </Button>
           </div>,
-          document.body
+          getPortalContainer()
         )}
     </>
   );

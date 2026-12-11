@@ -13,6 +13,7 @@ import {
   SUPPORTED_CURRENCIES,
 } from "@/utils/financeUtils";
 import { getDisplayNodeName } from "@/utils/privacyHelper";
+import { getPortalContainer } from "@/utils/portal";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import Flag from "@/components/sections/Flag";
@@ -227,6 +228,6 @@ export function FinanceWidget() {
         </div>
       </div>
     </div>,
-    document.body
+    getPortalContainer()
   );
 }

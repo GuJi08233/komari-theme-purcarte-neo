@@ -168,10 +168,9 @@
     -webkit-backdrop-filter: blur(var(--purcarte-blur));
   }
 
-  /* GPU 合成层隔离，防止实时数据刷新时磨砂玻璃浮层闪烁 */
+  /* 仅做堆叠上下文隔离，不使用 contain: layout 避免劫持子级 fixed 定位 */
   .main-content-layer {
     isolation: isolate;
-    contain: layout style;
   }
 
   .node-live-surface {

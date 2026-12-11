@@ -4,6 +4,7 @@ import { Megaphone, X } from "lucide-react";
 import { useAppConfig } from "@/config";
 import { useLocale } from "@/config/hooks";
 import { renderSafeMarkdown } from "@/utils/markdownRender";
+import { getPortalContainer } from "@/utils/portal";
 import { Button } from "@/components/ui/button";
 
 const DISMISS_KEY = "purcarte_neo_announcement_dismissed";
@@ -113,6 +114,6 @@ export function AnnouncementModal({
         </div>
       </div>
     </div>,
-    document.body
+    getPortalContainer()
   );
 }

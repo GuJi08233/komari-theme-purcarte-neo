@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLocale } from "@/config/hooks";
 import { SUPPORTED_CURRENCIES } from "@/utils/financeUtils";
+import { getPortalContainer } from "@/utils/portal";
 import {
   DEFAULT_ADVANCED_FILTER,
   type AdvancedFilterState,
@@ -244,6 +245,6 @@ export function AdvancedSearchModal({
         </div>
       </div>
     </div>,
-    document.body
+    getPortalContainer()
   );
 }
